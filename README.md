@@ -326,22 +326,43 @@ python main.py template delete --id 1
 
 ### Requirements
 
-- Python 3.10+
+- **Python 3.12** specifically. Not 3.13, not 3.15. Kokoro (used by the local
+  TTS path) pulls `numpy==1.26.4`, which has no prebuilt Windows wheel for
+  3.13+ and needs a C compiler to build from source. Every other channel path
+  is fine on 3.12 as well, so the whole project standardizes on it.
 - ffmpeg and ffprobe on `PATH`
 - API credentials only for the providers you intend to use
 
-Install Python dependencies:
+Fresh-machine install:
 
 ```bash
-pip install -r requirements.txt
+# 1. Install Python 3.12
+winget install --id Python.Python.3.12
+# or download from https://www.python.org/downloads/release/python-31210/
+
+# 2. Bootstrap the venv and dependencies
+python setup.py
 ```
+
+`setup.py` creates `venv312/`, installs `requirements.txt`, verifies the
+critical packages import, and drops a `.env.example` if `.env` is missing. It
+is idempotent, so re-running it is safe.
+
+To activate the venv before running VideoForge commands:
+
+```bash
+# Windows
+venv312\Scripts\activate
+
+# Mac / Linux
+source venv312/bin/activate
+```
+
+See `SETUP_MACHINE.md` for the full new-machine walkthrough.
 
 Caption note: `modules/caption_engine.py` imports `faster_whisper`. The current
 `requirements.txt` still includes `openai-whisper` from the earlier build. If
 you run the caption stage, install `faster-whisper` in the environment as well.
-
-Kokoro note: local TTS support is optional. Install `kokoro` and `soundfile`
-only if a channel uses `voice.provider = "kokoro"`.
 
 ### Environment
 

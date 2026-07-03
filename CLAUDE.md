@@ -1,5 +1,27 @@
 # VideoForge — Claude Code Instructions
 
+## Environment (read before running any Python)
+
+VideoForge runs in a **Python 3.12** virtualenv at `venv312/` in the repo root.
+The pin is because Kokoro (local TTS) drags in `numpy==1.26.4`, which has no
+Windows wheels for Python 3.13+. Every Claude Code session should activate the
+venv before touching Python:
+
+```bash
+# Windows
+venv312\Scripts\activate
+
+# Mac / Linux
+source venv312/bin/activate
+```
+
+If `venv312/` is missing on this machine, run `python setup.py` from the repo
+root to recreate it. Full onboarding is in `SETUP_MACHINE.md`.
+
+Prefer `venv312\Scripts\python.exe` (or `venv312/bin/python`) explicitly in
+scripted commands so you don't rely on shell state persisting across tool
+calls.
+
 ## Project Overview
 
 You are building VideoForge — an automated AI video production pipeline for an educational engineering YouTube and TikTok channel called "The Engineering Brief" (@HowThingsWorkEng). The owner has an electrical engineering background and creates faceless short-form videos (60–90 seconds) explaining how everyday engineering and technology works.

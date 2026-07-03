@@ -39,6 +39,14 @@ __pycache__/
 *.pyo
 .Python
 
+# Python virtual environments
+venv312/
+venv/
+.venv/
+
+# Local scratchpad outputs
+scratchpad_out/
+
 # Build output
 dist/
 build/
