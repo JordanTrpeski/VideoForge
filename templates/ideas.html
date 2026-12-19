@@ -1,0 +1,361 @@
+{% extends "base.html" %}
+{% block title %}Ideas — VideoForge{% endblock %}
+
+
+{% macro status_badge(status) -%}
+<span class="badge
+    {% if status == 'picked' %}badge-green
+    {% elif status == 'pitched' %}badge-blue
+    {% elif status == 'discarded' %}badge-gray
+    {% elif status == 'rejected_similar' %}badge-amber
+    {% else %}badge-gray{% endif %}">{{ status }}</span>
+{%- endmacro %}
+
+{% macro idea_card(p, titles, expanded=false) -%}
+{% set rejected = p.status == 'rejected_similar' %}
+<div class="idea-card card rounded-lg p-4 {% if rejected %}idea-rejected{% endif %}"
+     style="{% if p.status == 'picked' %}border-left:3px solid #22c55e;{% endif %}">
+    <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+                {% if p.rank is not none %}
+                <span class="badge badge-purple" title="Claude's rank within the batch (1 = best)">#{{ p.rank }}</span>
+                {% elif p.self_score is not none %}
+                <span class="badge badge-gray" title="Old self-score (before ranks)">{{ p.self_score|int }}/10</span>
+                {% endif %}
+                <span class="text-white font-semibold text-sm">{{ p.working_title }}</span>
+                {{ status_badge(p.status) }}
+                <span class="text-xs font-mono" style="color:var(--muted)">id {{ p.id }}</span>
+            </div>
+            <div class="flex flex-wrap gap-x-4 gap-y-0.5 mt-1 text-xs" style="color:var(--muted)">
+                <span><span class="text-slate-400">Narrator:</span> {{ p.narrator or '—' }}</span>
+                <span><span class="text-slate-400">Ending:</span> {{ p.ending_type or '—' }}</span>
+            </div>
+            {% if rejected %}
+            <p class="text-xs mt-1 text-amber-400">
+                {{ ((p.similarity_score or 0) * 100)|round|int }}% similar to
+                #{{ p.similar_to_id }} {{ titles.get(p.similar_to_id, '') }}
+            </p>
+            {% endif %}
+        </div>
+        <div class="flex items-center gap-1.5 flex-shrink-0">
+            {% if p.status == 'picked' %}
+            <button type="button" class="btn btn-ghost" style="padding:3px 10px;font-size:11px"
+                    onclick="ideaAction({{ p.id }}, 'restore')">Unpick</button>
+            {% elif p.status == 'discarded' %}
+            <button type="button" class="btn btn-ghost" style="padding:3px 10px;font-size:11px"
+                    onclick="ideaAction({{ p.id }}, 'restore')">Restore</button>
+            {% else %}
+            <button type="button" class="btn btn-success" style="padding:3px 10px;font-size:11px"
+                    onclick="pickIdea({{ p.id }})">Pick</button>
+            {% endif %}
+            {% if p.status != 'discarded' %}
+            <button type="button" class="btn btn-ghost" style="padding:3px 10px;font-size:11px"
+                    onclick="ideaAction({{ p.id }}, 'discard')">Discard</button>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="idea-summary {% if rejected and not expanded %}hidden{% endif %}">
+        <p class="text-slate-200 text-sm leading-relaxed mt-3">{{ p.logline }}</p>
+        {% if p.opening_line %}
+        <p class="text-sm italic text-blue-300 mt-2">&ldquo;{{ p.opening_line }}&rdquo;</p>
+        {% endif %}
+    </div>
+
+    <div class="text-xs mt-3 text-slate-500 cursor-pointer hover:text-slate-300 select-none"
+         onclick="toggleDetails(this)">{% if expanded %}Hide details ▾{% else %}{% if rejected %}Show idea ▸{% else %}Details ▸{% endif %}{% endif %}</div>
+    <div class="idea-details {% if not expanded %}hidden{% endif %} mt-3 space-y-3 text-xs">
+        {% for label, key in [('Mechanism', 'mechanism'), ('First wrong thing', 'first_wrong_thing'),
+                              ("Why they can't leave", 'why_they_cannot_leave'), ('Threat logic', 'threat_logic')] %}
+        {% if p[key] %}
+        <div>
+            <p class="font-semibold text-slate-400 uppercase tracking-wider mb-0.5" style="font-size:10px">{{ label }}</p>
+            <p class="text-slate-300 leading-relaxed">{{ p[key] }}</p>
+        </div>
+        {% endif %}
+        {% endfor %}
+        {% if p.escalation %}
+        <div>
+            <p class="font-semibold text-slate-400 uppercase tracking-wider mb-0.5" style="font-size:10px">Escalation</p>
+            <ol class="list-decimal list-inside text-slate-300 space-y-0.5 leading-relaxed">
+                {% for beat in p.escalation %}<li>{{ beat }}</li>{% endfor %}
+            </ol>
+        </div>
+        {% endif %}
+        {% for label, key in [('Ending', 'ending_sketch'), ('Why fresh', 'why_fresh')] %}
+        {% if p[key] %}
+        <div>
+            <p class="font-semibold text-slate-400 uppercase tracking-wider mb-0.5" style="font-size:10px">{{ label }}</p>
+            <p class="text-slate-300 leading-relaxed">{{ p[key] }}</p>
+        </div>
+        {% endif %}
+        {% endfor %}
+    </div>
+</div>
+{%- endmacro %}
+
+{% block content %}
+{% set FRAME_LABELS = {'setting': 'Setting', 'threat_type': 'Threat type', 'era': 'Era', 'tone': 'Tone', 'pov_device': 'POV device'} %}
+<div class="flex items-center justify-between mb-5">
+    <div>
+        <h1 class="text-xl font-semibold text-slate-100">Ideas</h1>
+        <p class="text-xs mt-0.5" style="color:var(--muted)">
+            {% if channel %}Premise ideation for {{ channel.name }} — Claude Code headless, your subscription{% else %}Premise ideation{% endif %}
+        </p>
+    </div>
+</div>
+
+{% if note %}
+<div class="px-4 py-3 rounded-lg text-sm mb-4 bg-amber-950 text-amber-300 border border-amber-800">{{ note }}</div>
+{% endif %}
+
+{% if not channel %}
+<div class="card rounded-xl p-10 text-center" style="color:var(--muted)">
+    No channel has an idea engine yet. Add an <span class="font-mono">ideation</span> section to a channel config.
+</div>
+{% else %}
+
+<!-- ===== Generate panel ===== -->
+<div class="card rounded-xl p-5 mb-5">
+    <div class="flex items-center justify-between mb-4">
+        <h2 class="font-semibold text-white text-sm">Generate ideas</h2>
+        <span class="text-xs" style="color:var(--muted)">{{ ideas_per_run }} premises per run · takes 2–3 minutes</span>
+    </div>
+    <div class="grid grid-cols-5 gap-3 mb-3">
+        {% for key in frame_keys %}
+        <div>
+            <label class="block text-xs text-slate-400 mb-1">{{ FRAME_LABELS[key] }}</label>
+            <select class="inp gen-override" data-key="{{ key }}">
+                <option value="random">random</option>
+                {% for opt in options[key] %}<option value="{{ opt }}">{{ opt }}</option>{% endfor %}
+            </select>
+        </div>
+        {% endfor %}
+    </div>
+    <div class="mb-4">
+        <label class="block text-xs text-slate-400 mb-1">My own seed <span style="color:var(--muted)">(optional — every idea is built around it)</span></label>
+        <textarea id="gen-seed" class="inp" rows="2" maxlength="600"
+                  placeholder="e.g. the threat only acts when someone is alone with a machine that talks"></textarea>
+    </div>
+    <div class="flex items-center gap-3">
+        <button id="btn-generate" class="btn btn-primary" onclick="startGenerate()">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+            Generate ideas
+        </button>
+        <div id="gen-running" class="hidden flex items-center gap-2 text-xs text-blue-300">
+            <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M22 12a10 10 0 00-10-10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+            <span>Generating… <span id="gen-elapsed" class="font-mono">0s</span></span>
+        </div>
+    </div>
+    <div id="gen-error" class="hidden mt-3 px-4 py-3 rounded-lg text-sm"></div>
+</div>
+
+<!-- ===== Latest batch ===== -->
+<div class="mb-5">
+    <div class="flex items-center justify-between mb-3">
+        <h2 class="font-semibold text-white text-sm">
+            Latest batch
+            {% if latest_run %}<span class="font-mono text-xs ml-2" style="color:var(--muted)">{{ latest_run }}</span>{% endif %}
+        </h2>
+        {% if batch %}
+        <span class="text-xs" style="color:var(--muted)">
+            {{ batch|selectattr('status', 'ne', 'rejected_similar')|list|length }} kept ·
+            {{ batch|selectattr('status', 'equalto', 'rejected_similar')|list|length }} rejected as similar
+        </span>
+        {% endif %}
+    </div>
+
+    {% if batch %}
+    <div class="flex flex-wrap gap-2 mb-4">
+        {% for key in frame_keys %}
+        {% if frame.get(key) %}
+        <span class="frame-chip" title="{{ FRAME_LABELS[key] }}{% if key in frame.get('overridden', []) %} (pinned){% endif %}">
+            <span class="frame-chip-label">{{ FRAME_LABELS[key] }}</span>{{ frame[key] }}{% if key in frame.get('overridden', []) %} <span class="text-amber-400">•</span>{% endif %}
+        </span>
+        {% endif %}
+        {% endfor %}
+        {% if frame.get('owner_seed') %}
+        <span class="frame-chip" style="border-color:#92400e"><span class="frame-chip-label">Seed</span>{{ frame.owner_seed }}</span>
+        {% endif %}
+    </div>
+    <div class="space-y-3">
+        {% for p in batch %}{{ idea_card(p, titles) }}{% endfor %}
+    </div>
+    {% else %}
+    <div class="card rounded-xl p-10 text-center" style="color:var(--muted)">No ideas yet — generate the first batch above.</div>
+    {% endif %}
+</div>
+
+<!-- ===== History ===== -->
+<div class="card rounded-xl overflow-hidden">
+    <div class="flex items-center justify-between px-5 py-4" style="border-bottom:1px solid var(--border)">
+        <h2 class="font-semibold text-white text-sm">History</h2>
+        <div class="flex items-center gap-1.5">
+            <a href="/ideas" class="badge {% if not status_filter %}badge-blue{% else %}badge-gray{% endif %}">all {{ all_rows|length }}</a>
+            {% for s in statuses %}
+            <a href="/ideas?status={{ s }}" class="badge {% if status_filter == s %}badge-blue{% else %}badge-gray{% endif %}">{{ s }} {{ counts[s] }}</a>
+            {% endfor %}
+        </div>
+    </div>
+    {% if history %}
+    <table class="tbl w-full text-left">
+        <thead>
+            <tr><th>ID</th><th>Date</th><th>Title</th><th>Logline</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+            {% for r in history %}
+            <tr class="cursor-pointer {% if r.status in ('rejected_similar', 'discarded') %}opacity-60{% endif %}"
+                onclick="openDetail({{ r.id }})">
+                <td class="font-mono text-xs" style="color:var(--muted)">{{ r.id }}</td>
+                <td class="font-mono text-xs whitespace-nowrap" style="color:var(--muted)">{{ (r.created_at or '').replace(' ', 'T')|fmt_expires }}</td>
+                <td class="text-slate-200 font-medium whitespace-nowrap">{{ r.working_title }}</td>
+                <td class="text-xs text-slate-400">{{ r.logline }}</td>
+                <td>{{ status_badge(r.status) }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <div class="p-8 text-center text-xs" style="color:var(--muted)">No premises with this status.</div>
+    {% endif %}
+</div>
+
+<!-- ===== Detail modal ===== -->
+<div id="detail-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center"
+     style="background:rgba(0,0,0,0.6)" onclick="if (event.target === this) closeDetail()">
+    <div class="w-full max-w-2xl mx-4 max-h-[85vh] overflow-y-auto rounded-xl" style="background:var(--bg)">
+        <div class="flex justify-end px-2 pt-2">
+            <button type="button" class="btn btn-ghost" style="padding:3px 10px;font-size:11px" onclick="closeDetail()">Close</button>
+        </div>
+        <div class="p-2">
+            {% for r in history %}
+            <div class="detail-item hidden" data-id="{{ r.id }}">{{ idea_card(r, titles, expanded=true) }}</div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<style>
+.frame-chip { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:9999px;
+              background:#0d1526; border:1px solid var(--border); color:#cbd5e1; font-size:12px; }
+.frame-chip-label { color:var(--muted); font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:.06em; }
+.idea-rejected { opacity:.55; }
+.idea-rejected:hover { opacity:.8; }
+</style>
+{% endblock %}
+
+{% block scripts %}
+{% if channel %}
+<script>
+const IDEAS_CHANNEL = {{ channel.id|tojson }};
+let pollTimer = null;
+
+function toggleDetails(el) {
+    const card = el.closest('.idea-card');
+    const details = card.querySelector('.idea-details');
+    const summary = card.querySelector('.idea-summary');
+    const opening = details.classList.contains('hidden');
+    details.classList.toggle('hidden', !opening);
+    if (card.classList.contains('idea-rejected')) summary.classList.toggle('hidden', !opening);
+    el.textContent = opening ? 'Hide details ▾'
+                             : (card.classList.contains('idea-rejected') ? 'Show idea ▸' : 'Details ▸');
+}
+
+function openDetail(id) {
+    document.querySelectorAll('.detail-item').forEach(d => d.classList.toggle('hidden', d.dataset.id !== String(id)));
+    document.getElementById('detail-modal').classList.remove('hidden');
+}
+function closeDetail() { document.getElementById('detail-modal').classList.add('hidden'); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDetail(); });
+
+async function postJson(url, body) {
+    const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                  body: JSON.stringify(body || {})});
+    let data = {};
+    try { data = await res.json(); } catch (e) {}
+    return {ok: res.ok, status: res.status, data};
+}
+
+async function ideaAction(id, action) {
+    const r = await postJson(`/api/ideas/${id}/${action}`);
+    if (!r.ok) { alert(r.data.error || `Could not ${action} idea ${id}`); return; }
+    location.reload();
+}
+
+async function pickIdea(id) {
+    let r = await postJson(`/api/ideas/${id}/pick`, {replace: false});
+    if (!r.ok && r.data.error_type === 'already_picked') {
+        if (!confirm(`#${r.data.picked_id} "${r.data.picked_title}" is already picked in this batch.\n\nUnpick it and pick #${id} instead?`)) return;
+        r = await postJson(`/api/ideas/${id}/pick`, {replace: true});
+    }
+    if (!r.ok) { alert(r.data.error || 'Could not pick idea'); return; }
+    location.reload();
+}
+
+function showRunning(st) {
+    document.getElementById('btn-generate').disabled = true;
+    document.getElementById('btn-generate').style.opacity = '.5';
+    document.getElementById('btn-generate').style.cursor = 'not-allowed';
+    document.getElementById('gen-running').classList.remove('hidden');
+    document.getElementById('gen-elapsed').textContent = Math.round(st.elapsed || 0) + 's';
+    document.getElementById('gen-error').classList.add('hidden');
+}
+
+function showIdle() {
+    const btn = document.getElementById('btn-generate');
+    btn.disabled = false; btn.style.opacity = ''; btn.style.cursor = '';
+    document.getElementById('gen-running').classList.add('hidden');
+}
+
+function showError(st) {
+    const box = document.getElementById('gen-error');
+    const limit = st.error_type === 'usage_limit';
+    box.className = 'mt-3 px-4 py-3 rounded-lg text-sm ' + (limit
+        ? 'bg-amber-950 text-amber-300 border border-amber-800'
+        : 'bg-red-950 text-red-300 border border-red-800');
+    box.innerHTML = '';
+    const title = document.createElement('div');
+    title.className = 'font-medium';
+    title.textContent = st.message || 'Generation failed';
+    box.appendChild(title);
+    if (st.error && !limit) {
+        const raw = document.createElement('div');
+        raw.className = 'text-xs mt-1 opacity-75 font-mono';
+        raw.textContent = st.error;
+        box.appendChild(raw);
+    }
+}
+
+async function pollStatus(reloadOnDone) {
+    let st;
+    try { st = await (await fetch('/api/ideas/status')).json(); } catch (e) { return; }
+    if (st.status === 'running') {
+        showRunning(st);
+        clearTimeout(pollTimer);
+        pollTimer = setTimeout(() => pollStatus(true), 2000);
+        return;
+    }
+    showIdle();
+    if (st.status === 'done' && reloadOnDone) { location.reload(); return; }
+    if (st.status === 'failed' && st.channel === IDEAS_CHANNEL) showError(st);
+}
+
+async function startGenerate() {
+    const body = {channel: IDEAS_CHANNEL, seed: document.getElementById('gen-seed').value};
+    document.querySelectorAll('.gen-override').forEach(s => { body[s.dataset.key] = s.value; });
+    const r = await postJson('/api/ideas/generate', body);
+    if (!r.ok) {
+        showError({status: 'failed', message: r.data.error || 'Could not start generation'});
+        if (r.status === 409) pollStatus(true);
+        return;
+    }
+    showRunning({elapsed: 0});
+    pollTimer = setTimeout(() => pollStatus(true), 1000);
+}
+
+pollStatus(false);
+</script>
+{% endif %}
+{% endblock %}

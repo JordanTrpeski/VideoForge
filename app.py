@@ -46,6 +46,7 @@ from database import (create_job, get_all_jobs, get_channels, get_job,
 from utils.config_loader import get_default_channel, load_channel_config
 from utils.logger import setup_logger
 from webhook import webhook_bp
+from ideas_dashboard import ideas_bp
 
 app = Flask(__name__)
 _flask_secret = os.getenv('FLASK_SECRET_KEY', '')
@@ -110,6 +111,8 @@ def _parse_alert_angles(alerts: list) -> list:
 
 # Register the webhook blueprint (provides /webhook/new-topic)
 app.register_blueprint(webhook_bp)
+# Horror premise ideation page (/ideas, /api/ideas/*)
+app.register_blueprint(ideas_bp)
 
 
 # ---------------------------------------------------------------------------

@@ -4,20 +4,25 @@ idea_engine.py
 Stage 1 / Prompt 1 — horror premise ideation via Claude Code headless (`claude -p`).
 
 Randomness comes from code: roll_frame() locks a setting, threat type, era, tone
-and POV device (avoiding recently used settings/threats) plus narrator
-suggestions. Claude pitches N premises inside that frame. Every idea is stored
-in the `premises` table; ideas too similar (local Jaccard check, no Claude call)
-to past premises or to earlier ideas in the same batch are marked
-`rejected_similar`.
+and POV device (avoiding recently used settings/threats, unless the owner
+overrides them) plus narrator suggestions. Claude pitches N premises inside that
+frame, each with a distinct mechanism, a distinct ending type and a unique rank.
+Every idea is stored in the `premises` table; ideas too similar (local Jaccard
+check, no Claude call) to past premises or to earlier ideas in the same batch
+are marked `rejected_similar`.
 
-Input:  channel slug (config from channels/<slug>/config.json → ideation, headless)
+Input:  channel slug (config from channels/<slug>/config.json → ideation, headless),
+        optional frame overrides and a free-text owner seed
 Output: rows in the `premises` table; result dict {"success": bool, ...}
 Logs:   logs/idea_engine.log
 
+Statuses: pitched → picked | discarded ; rejected_similar (set by the filter)
+
 CLI:
-    python -m modules.idea_engine generate --channel horror
-    python -m modules.idea_engine list --channel horror
-    python -m modules.idea_engine pick --id N
+    python -m modules.idea_engine generate --channel horror [--seed "..."] [--setting "..."]
+    python -m modules.idea_engine list --channel horror [--all]
+    python -m modules.idea_engine pick --id N [--replace]
+    python -m modules.idea_engine discard --id N
 """
 
 # 1. Standard library
@@ -40,7 +45,7 @@ load_dotenv()
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 # 3. Local modules
-from database import get_connection
+from database import create_channel, get_channel, get_connection
 from utils.claude_headless import run_prompt
 from utils.config_loader import load_channel_config
 from utils.logger import setup_logger
@@ -50,15 +55,21 @@ logger = setup_logger('idea_engine')
 PLACEHOLDERS = (
     'setting', 'threat_type', 'era', 'tone', 'pov_device',
     'narrator_suggestions', 'ending_types', 'banned_cliches',
-    'previous_premises', 'ideas_per_run',
+    'previous_premises', 'ideas_per_run', 'owner_seed',
 )
+
+FRAME_KEYS = ('setting', 'threat_type', 'era', 'tone', 'pov_device')
 
 STATUS_PITCHED = 'pitched'
 STATUS_PICKED = 'picked'
+STATUS_DISCARDED = 'discarded'
 STATUS_REJECTED = 'rejected_similar'
+ALL_STATUSES = (STATUS_PITCHED, STATUS_PICKED, STATUS_DISCARDED, STATUS_REJECTED)
+
+OWNER_SEED_MAX_CHARS = 600
 
 # Fields whose words feed the similarity check.
-SIMILARITY_FIELDS = ('logline', 'first_wrong_thing', 'threat_logic', 'ending_sketch')
+SIMILARITY_FIELDS = ('logline', 'mechanism', 'first_wrong_thing', 'threat_logic', 'ending_sketch')
 
 STOPWORDS = frozenset("""
 a about above after again against all also am an and any are aren't as at be because been before
@@ -78,13 +89,14 @@ begins begin realises realizes realize realise finds find found tries try trying
 """.split())
 
 _WORD_RE = re.compile(r"[a-z][a-z']+")
+_PLACEHOLDER_RE = re.compile(r'\{([a-z_]+)\}')
 
 
 # ─── Database ──────────────────────────────────────────────────────────────────
 
 def ensure_premises_table() -> None:
     """
-    Create the premises table if it does not exist.
+    Create the premises table if it does not exist, and add columns added later.
 
     Returns:
         None
@@ -108,10 +120,39 @@ def ensure_premises_table() -> None:
                 job_id           TEXT
             )
         """)
+        cols = {r['name'] for r in conn.execute("PRAGMA table_info(premises)").fetchall()}
+        if 'rank' not in cols:
+            conn.execute("ALTER TABLE premises ADD COLUMN rank INTEGER")
+            logger.info("premises: added rank column")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_premises_channel ON premises(channel_id, id)")
         conn.commit()
     finally:
         conn.close()
+
+
+def register_channel(channel_id: str, config: dict) -> bool:
+    """
+    Register the channel in the channels table (so it shows in the dashboard switcher).
+
+    Uses database.create_channel; a no-op if the channel already exists.
+
+    Args:
+        channel_id: Channel slug.
+        config: Merged channel config.
+
+    Returns:
+        bool: True if the channel was newly created.
+    """
+    if get_channel(channel_id):
+        return False
+    ch = config.get('channel', {})
+    return create_channel(
+        slug=channel_id,
+        name=ch.get('name') or channel_id,
+        handle_yt=ch.get('handle', ''),
+        niche=ch.get('niche', ''),
+        fmt='single_narrator',
+    )
 
 
 def get_recent_frames(channel_id: str, limit: int) -> list[dict]:
@@ -145,23 +186,28 @@ def get_recent_frames(channel_id: str, limit: int) -> list[dict]:
     return frames
 
 
-def get_premises(channel_id: str, include_rejected: bool = True, limit: Optional[int] = None) -> list[dict]:
+def get_premises(channel_id: str, statuses: Optional[tuple] = None,
+                 limit: Optional[int] = None, run_id: Optional[str] = None) -> list[dict]:
     """
     Return stored premises for a channel, newest first.
 
     Args:
         channel_id: Channel slug.
-        include_rejected: Include rows with status rejected_similar.
+        statuses: Only these statuses (None = all).
         limit: Optional row limit.
+        run_id: Only this generation run.
 
     Returns:
         list[dict]: Premise rows as dicts.
     """
     sql = "SELECT * FROM premises WHERE channel_id = ?"
     params: list = [channel_id]
-    if not include_rejected:
-        sql += " AND status != ?"
-        params.append(STATUS_REJECTED)
+    if statuses:
+        sql += f" AND status IN ({','.join('?' * len(statuses))})"
+        params.extend(statuses)
+    if run_id:
+        sql += " AND run_id = ?"
+        params.append(run_id)
     sql += " ORDER BY id DESC"
     if limit:
         sql += " LIMIT ?"
@@ -171,6 +217,67 @@ def get_premises(channel_id: str, include_rejected: bool = True, limit: Optional
         return [dict(r) for r in conn.execute(sql, params).fetchall()]
     finally:
         conn.close()
+
+
+def get_premise(premise_id: int) -> Optional[dict]:
+    """
+    Fetch one premise row.
+
+    Args:
+        premise_id: premises.id
+
+    Returns:
+        dict | None: Row as dict, or None.
+    """
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT * FROM premises WHERE id = ?", (premise_id,)).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_latest_run_id(channel_id: str) -> Optional[str]:
+    """
+    Return the run_id of the most recent batch for a channel.
+
+    Args:
+        channel_id: Channel slug.
+
+    Returns:
+        str | None: run_id or None if no premises exist.
+    """
+    conn = get_connection()
+    try:
+        row = conn.execute("SELECT run_id FROM premises WHERE channel_id = ? ORDER BY id DESC LIMIT 1",
+                           (channel_id,)).fetchone()
+        return row['run_id'] if row else None
+    finally:
+        conn.close()
+
+
+def expand_premise(row: dict) -> dict:
+    """
+    Merge a premise row with its parsed idea_json and frame_json for display.
+
+    Args:
+        row: premises row dict.
+
+    Returns:
+        dict: Row fields plus idea fields at top level and 'frame' (dict).
+    """
+    try:
+        idea = json.loads(row.get('idea_json') or '{}')
+    except json.JSONDecodeError:
+        idea = {}
+    try:
+        frame = json.loads(row.get('frame_json') or '{}')
+    except json.JSONDecodeError:
+        frame = {}
+    out = {**idea, **{k: v for k, v in row.items() if k not in ('idea_json', 'frame_json')}}
+    out['frame'] = frame
+    out['escalation'] = idea.get('escalation') or []
+    return out
 
 
 def insert_premise(channel_id: str, run_id: str, frame: dict, idea: dict,
@@ -194,11 +301,11 @@ def insert_premise(channel_id: str, run_id: str, frame: dict, idea: dict,
     try:
         cur = conn.execute("""
             INSERT INTO premises (channel_id, run_id, frame_json, idea_json, working_title,
-                                  logline, self_score, status, similar_to_id, similarity_score)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                  logline, self_score, rank, status, similar_to_id, similarity_score)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (channel_id, run_id, json.dumps(frame, ensure_ascii=False),
               json.dumps(idea, ensure_ascii=False), idea.get('working_title'),
-              idea.get('logline'), idea.get('self_score'), status,
+              idea.get('logline'), None, idea.get('rank'), status,
               similar_to_id, similarity_score))
         conn.commit()
         return cur.lastrowid
@@ -206,32 +313,75 @@ def insert_premise(channel_id: str, run_id: str, frame: dict, idea: dict,
         conn.close()
 
 
-def pick_premise(premise_id: int) -> dict:
+def set_premise_status(premise_id: int, status: str) -> dict:
     """
-    Mark a premise as picked.
+    Set a premise's status (pitched, discarded, ...). Use pick_premise() to pick.
 
     Args:
         premise_id: premises.id
+        status: One of ALL_STATUSES.
 
     Returns:
         dict: {"success": True, "premise": row} or {"success": False, "error": ...}
     """
+    if status not in ALL_STATUSES:
+        return {'success': False, 'error': f'Unknown status {status}'}
     ensure_premises_table()
+    row = get_premise(premise_id)
+    if not row:
+        return {'success': False, 'error': f'No premise with id {premise_id}'}
     conn = get_connection()
     try:
-        row = conn.execute("SELECT * FROM premises WHERE id = ?", (premise_id,)).fetchone()
-        if not row:
-            return {'success': False, 'error': f'No premise with id {premise_id}'}
+        conn.execute("UPDATE premises SET status = ? WHERE id = ?", (status, premise_id))
+        conn.commit()
+    finally:
+        conn.close()
+    logger.info(f"Premise {premise_id} {row['status']} → {status}: {row['working_title']}")
+    row['status'] = status
+    return {'success': True, 'premise': row}
+
+
+def pick_premise(premise_id: int, replace: bool = False) -> dict:
+    """
+    Mark a premise as picked. Only one premise per batch may be picked.
+
+    Args:
+        premise_id: premises.id
+        replace: If another premise in the same batch is picked, unpick it
+                 (back to 'pitched'). If False, refuse instead.
+
+    Returns:
+        dict: {"success": True, "premise": row, "unpicked_id": int|None} or
+              {"success": False, "error", "error_type": "already_picked"|"not_found",
+               "picked_id", "picked_title"}
+    """
+    ensure_premises_table()
+    row = get_premise(premise_id)
+    if not row:
+        return {'success': False, 'error_type': 'not_found', 'error': f'No premise with id {premise_id}'}
+
+    others = [p for p in get_premises(row['channel_id'], statuses=(STATUS_PICKED,), run_id=row['run_id'])
+              if p['id'] != premise_id]
+    if others and not replace:
+        o = others[0]
+        return {'success': False, 'error_type': 'already_picked',
+                'error': f"#{o['id']} {o['working_title']} is already picked in this batch",
+                'picked_id': o['id'], 'picked_title': o['working_title']}
+
+    conn = get_connection()
+    try:
+        for o in others:
+            conn.execute("UPDATE premises SET status = ? WHERE id = ?", (STATUS_PITCHED, o['id']))
+            logger.info(f"Premise {o['id']} unpicked (replaced by {premise_id})")
         conn.execute("UPDATE premises SET status = ? WHERE id = ?", (STATUS_PICKED, premise_id))
         conn.commit()
-        row = dict(row)
     finally:
         conn.close()
     if row['status'] == STATUS_REJECTED:
         logger.warning(f"Premise {premise_id} was rejected_similar (score {row['similarity_score']}) — picked anyway")
     logger.info(f"Premise {premise_id} picked: {row['working_title']}")
     row['status'] = STATUS_PICKED
-    return {'success': True, 'premise': row}
+    return {'success': True, 'premise': row, 'unpicked_id': others[0]['id'] if others else None}
 
 
 # ─── Frame rolling ─────────────────────────────────────────────────────────────
@@ -241,7 +391,54 @@ def _era_value(era) -> str:
     return era['value'] if isinstance(era, dict) else str(era)
 
 
-def roll_frame(ideation: dict, recent_frames: list[dict], rng: Optional[random.Random] = None) -> dict:
+def frame_options(ideation: dict) -> dict:
+    """
+    Allowed values for each frame slot (for UI dropdowns and override validation).
+
+    Args:
+        ideation: config['ideation'] section.
+
+    Returns:
+        dict: {setting: [...], threat_type: [...], era: [...], tone: [...], pov_device: [...]}
+    """
+    return {
+        'setting': list(ideation['settings']),
+        'threat_type': list(ideation['threat_types']),
+        'era': [_era_value(e) for e in ideation['eras']],
+        'tone': list(ideation['tones']),
+        'pov_device': list(ideation['pov_devices']),
+    }
+
+
+def clean_overrides(ideation: dict, overrides: Optional[dict]) -> dict:
+    """
+    Keep only overrides whose value is one of the configured options ('random'/blank dropped).
+
+    Args:
+        ideation: config['ideation'] section.
+        overrides: Raw {slot: value} dict from the UI or CLI.
+
+    Returns:
+        dict: Valid overrides only.
+
+    Raises:
+        ValueError: If a value is not one of the configured options.
+    """
+    if not overrides:
+        return {}
+    opts = frame_options(ideation)
+    clean = {}
+    for key, val in overrides.items():
+        if key not in FRAME_KEYS or not val or str(val).lower() == 'random':
+            continue
+        if val not in opts[key]:
+            raise ValueError(f"Override {key}={val!r} is not one of the configured options")
+        clean[key] = val
+    return clean
+
+
+def roll_frame(ideation: dict, recent_frames: list[dict], rng: Optional[random.Random] = None,
+               overrides: Optional[dict] = None) -> dict:
     """
     Randomly lock a story frame, avoiding recently used settings and threat types.
 
@@ -249,11 +446,14 @@ def roll_frame(ideation: dict, recent_frames: list[dict], rng: Optional[random.R
         ideation: config['ideation'] section.
         recent_frames: Frames of recent runs, newest first.
         rng: Optional random generator (for tests).
+        overrides: Validated {slot: value} pins from clean_overrides().
 
     Returns:
-        dict: setting, threat_type, era, tone, pov_device, narrator_suggestions (list).
+        dict: setting, threat_type, era, tone, pov_device, narrator_suggestions (list),
+              overridden (list of slots the owner pinned).
     """
     rng = rng or random.SystemRandom()
+    overrides = overrides or {}
     settings = list(ideation['settings'])
     threats = list(ideation['threat_types'])
 
@@ -270,7 +470,7 @@ def roll_frame(ideation: dict, recent_frames: list[dict], rng: Optional[random.R
     era = _era_value(rng.choices(eras, weights=weights, k=1)[0])
 
     n_narr = min(int(ideation.get('narrator_suggestions_per_run', 5)), len(ideation['narrator_roles']))
-    return {
+    frame = {
         'setting': rng.choice(setting_pool),
         'threat_type': rng.choice(threat_pool),
         'era': era,
@@ -278,30 +478,39 @@ def roll_frame(ideation: dict, recent_frames: list[dict], rng: Optional[random.R
         'pov_device': rng.choice(ideation['pov_devices']),
         'narrator_suggestions': rng.sample(ideation['narrator_roles'], n_narr),
     }
+    frame.update(overrides)
+    frame['overridden'] = sorted(overrides)
+    return frame
 
 
 # ─── Prompt building ───────────────────────────────────────────────────────────
 
-def build_prompt(template: str, frame: dict, ideation: dict, previous: list[dict]) -> str:
+def build_prompt(template: str, frame: dict, ideation: dict, previous: list[dict],
+                 owner_seed: str = '') -> str:
     """
-    Fill the ideas prompt template. Raises if any known placeholder is left unfilled.
+    Fill the ideas prompt template in a single pass (values are never re-scanned,
+    so a seed containing "{setting}" cannot inject anything).
 
     Args:
         template: Contents of ideas_prompt.txt.
         frame: Output of roll_frame().
         ideation: config['ideation'] section.
         previous: Past premise rows (newest first) to list as do-not-echo.
+        owner_seed: Optional free-text constraint from the owner.
 
     Returns:
         str: Fully filled prompt.
 
     Raises:
-        ValueError: If a placeholder remains in the output.
+        ValueError: If the template uses an unknown placeholder or misses a required one.
     """
     if previous:
         prev_text = '\n'.join(f"- {p['working_title']}: {p['logline']}" for p in previous)
     else:
         prev_text = '(none yet — this is the first batch)'
+
+    seed = (owner_seed or '').strip()[:OWNER_SEED_MAX_CHARS]
+    seed_text = f"\nOWNER'S SEED — build every idea around this: {seed}\n" if seed else ''
 
     values = {
         'setting': frame['setting'],
@@ -314,20 +523,21 @@ def build_prompt(template: str, frame: dict, ideation: dict, previous: list[dict
         'banned_cliches': '; '.join(ideation['banned_cliches']),
         'previous_premises': prev_text,
         'ideas_per_run': str(ideation['ideas_per_run']),
+        'owner_seed': seed_text,
     }
-    prompt = template
-    for key, val in values.items():
-        prompt = prompt.replace('{' + key + '}', val)
-
-    leftover = [k for k in PLACEHOLDERS if '{' + k + '}' in prompt]
-    if leftover:
-        raise ValueError(f"Unfilled placeholders in ideas prompt: {leftover}")
-    return prompt
+    used = set(_PLACEHOLDER_RE.findall(template))
+    unknown = used - set(values)
+    missing = set(PLACEHOLDERS) - used
+    if unknown:
+        raise ValueError(f"Unknown placeholders in ideas prompt: {sorted(unknown)}")
+    if missing:
+        raise ValueError(f"Ideas prompt is missing placeholders: {sorted(missing)}")
+    return _PLACEHOLDER_RE.sub(lambda m: values[m.group(1)], template)
 
 
 def build_schema(base_schema: dict, ideation: dict) -> dict:
     """
-    Specialise the ideas schema for this run: exact item count and allowed ending types.
+    Specialise the ideas schema for this run: exact item count, rank range, allowed endings.
 
     Args:
         base_schema: Contents of ideas_schema.json.
@@ -341,10 +551,44 @@ def build_schema(base_schema: dict, ideation: dict) -> dict:
     ideas = schema['properties']['ideas']
     ideas['minItems'] = n
     ideas['maxItems'] = n
-    ideas['items']['properties']['ending_type'] = {
-        'type': 'string', 'enum': list(ideation['ending_types']),
-    }
+    props = ideas['items']['properties']
+    props['ending_type'] = {'type': 'string', 'enum': list(ideation['ending_types'])}
+    props['rank']['maximum'] = n
     return schema
+
+
+def check_batch(ideas: list[dict]) -> list[str]:
+    """
+    Enforce batch-level rules JSON schema cannot express. Ranks are repaired in place
+    into a unique 1..N ordering; other problems are returned as warnings.
+
+    Args:
+        ideas: Ideas returned by Claude (mutated: 'rank' normalised).
+
+    Returns:
+        list[str]: Human-readable warnings (empty if the batch follows every rule).
+    """
+    warnings = []
+    ranks = [i.get('rank') for i in ideas]
+    if sorted(r for r in ranks if isinstance(r, int)) != list(range(1, len(ideas) + 1)):
+        warnings.append(f"Ranks were not a unique 1..{len(ideas)} ordering ({ranks}) — renumbered")
+        order = sorted(range(len(ideas)), key=lambda k: (ideas[k].get('rank') or 999, k))
+        for new_rank, k in enumerate(order, 1):
+            ideas[k]['rank'] = new_rank
+
+    endings = [i.get('ending_type') for i in ideas]
+    dup_endings = sorted({e for e in endings if endings.count(e) > 1})
+    if dup_endings:
+        warnings.append(f"Ending types used more than once: {dup_endings}")
+
+    for n, idea in enumerate(ideas, 1):
+        if len(str(idea.get('logline', '')).split()) > 40:
+            warnings.append(f"Idea {n} logline is over 40 words")
+        if len(str(idea.get('opening_line', '')).split()) > 20:
+            warnings.append(f"Idea {n} opening_line is over 20 words")
+        if len(str(idea.get('mechanism', '')).split()) > 12:
+            warnings.append(f"Idea {n} mechanism is over 12 words")
+    return warnings
 
 
 # ─── Similarity ────────────────────────────────────────────────────────────────
@@ -391,8 +635,7 @@ def frame_words(frame: dict) -> set[str]:
     Returns:
         set[str]: Words to ignore.
     """
-    parts = [frame.get(k, '') for k in ('setting', 'threat_type', 'era', 'tone', 'pov_device')]
-    return tokenize(' '.join(parts))
+    return tokenize(' '.join(str(frame.get(k, '')) for k in FRAME_KEYS))
 
 
 def idea_words(idea: dict, ignore: set[str]) -> set[str]:
@@ -452,7 +695,8 @@ def _load_text(path: str) -> str:
 
 
 def generate_ideas(channel_id: str, config: Optional[dict] = None,
-                   rng: Optional[random.Random] = None) -> dict:
+                   rng: Optional[random.Random] = None,
+                   overrides: Optional[dict] = None, owner_seed: str = '') -> dict:
     """
     Roll a frame, ask Claude (headless) for premises, filter near-duplicates, store all.
 
@@ -460,10 +704,13 @@ def generate_ideas(channel_id: str, config: Optional[dict] = None,
         channel_id: Channel slug, e.g. 'horror'.
         config: Optional pre-loaded merged config (loads channel config if None).
         rng: Optional random generator (for tests).
+        overrides: Optional {slot: value} frame pins (setting, threat_type, era, tone, pov_device).
+        owner_seed: Optional free-text constraint added to the prompt.
 
     Returns:
         dict: {"success": True, "run_id", "frame", "ideas": [rows], "kept", "rejected",
-               "total_cost_usd", "duration_seconds"} or {"success": False, "error", "error_type"}
+               "warnings", "total_cost_usd", "duration_seconds"} or
+              {"success": False, "error", "error_type"}
     """
     started = time.monotonic()
     run_id = f"{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}"
@@ -474,16 +721,25 @@ def generate_ideas(channel_id: str, config: Optional[dict] = None,
         ideation = config['ideation']
         headless = config['headless']
         prompt_cfg = headless['prompts']['ideas']
+        n = int(ideation['ideas_per_run'])
+        if n > len(ideation['ending_types']):
+            raise ValueError(f"ideas_per_run ({n}) is larger than the number of ending_types "
+                             f"({len(ideation['ending_types'])}) — every idea needs a different ending")
         ensure_premises_table()
+        register_channel(channel_id, config)
 
+        pins = clean_overrides(ideation, overrides)
         recent = get_recent_frames(channel_id, max(len(ideation['settings']) // 2,
                                                    int(ideation.get('recent_threat_types_to_avoid', 3))))
-        frame = roll_frame(ideation, recent, rng)
+        frame = roll_frame(ideation, recent, rng, pins)
+        seed = (owner_seed or '').strip()[:OWNER_SEED_MAX_CHARS]
+        if seed:
+            frame['owner_seed'] = seed
         logger.info(f"[RUN {run_id}] Frame: {json.dumps(frame, ensure_ascii=False)}")
 
-        previous = get_premises(channel_id, include_rejected=False,
-                                limit=int(ideation['history_in_prompt']))
-        prompt = build_prompt(_load_text(ideation['prompt_file']), frame, ideation, previous)
+        # Every past premise (picked, discarded and rejected included) so nothing is re-pitched.
+        previous = get_premises(channel_id, limit=int(ideation['history_in_prompt']))
+        prompt = build_prompt(_load_text(ideation['prompt_file']), frame, ideation, previous, seed)
         schema = build_schema(json.loads(_load_text(ideation['schema_file'])), ideation)
     except Exception as e:
         logger.error(f"[RUN {run_id}] Setup failed: {e}", exc_info=True)
@@ -503,26 +759,24 @@ def generate_ideas(channel_id: str, config: Optional[dict] = None,
                 'error': result.get('error'), 'frame': frame, 'run_id': run_id}
 
     ideas = (result['data'] or {}).get('ideas') or []
-    if len(ideas) != int(ideation['ideas_per_run']):
-        logger.warning(f"[RUN {run_id}] Expected {ideation['ideas_per_run']} ideas, got {len(ideas)}")
-    for i, idea in enumerate(ideas, 1):
-        if len(str(idea.get('logline', '')).split()) > 40:
-            logger.warning(f"[RUN {run_id}] Idea {i} logline over 40 words")
-        if len(str(idea.get('opening_line', '')).split()) > 20:
-            logger.warning(f"[RUN {run_id}] Idea {i} opening_line over 20 words")
+    if len(ideas) != n:
+        logger.warning(f"[RUN {run_id}] Expected {n} ideas, got {len(ideas)}")
+    warnings = check_batch(ideas)
+    for w in warnings:
+        logger.warning(f"[RUN {run_id}] {w}")
 
     # Similarity: against ALL past premises (any status) and earlier ideas in this batch.
     ignore = frame_words(frame)
     threshold = float(ideation['similarity_reject_threshold'])
     candidates: list[tuple[int, set[str]]] = []
-    for p in get_premises(channel_id, include_rejected=True):
+    for p in get_premises(channel_id):
         try:
             candidates.append((p['id'], idea_words(json.loads(p['idea_json'] or '{}'), ignore)))
         except json.JSONDecodeError:
             continue
 
     stored = []
-    for idea in ideas:
+    for idea in sorted(ideas, key=lambda i: i.get('rank') or 999):
         words = idea_words(idea, ignore)
         sim_id, sim = most_similar(words, candidates)
         status = STATUS_REJECTED if sim_id is not None and sim >= threshold else STATUS_PITCHED
@@ -545,6 +799,7 @@ def generate_ideas(channel_id: str, config: Optional[dict] = None,
         'ideas': stored,
         'kept': kept,
         'rejected': len(stored) - kept,
+        'warnings': warnings,
         'total_cost_usd': result.get('total_cost_usd'),
         'duration_seconds': result.get('duration_seconds'),
         'model': result.get('model'),
@@ -558,20 +813,26 @@ def _print_generate(res: dict) -> None:
     """Pretty-print a generate_ideas() result to stdout."""
     frame = res['frame']
     print('\n=== FRAME ===')
-    for k in ('setting', 'threat_type', 'era', 'tone', 'pov_device'):
-        print(f"  {k:<12} {frame[k]}")
+    for k in FRAME_KEYS:
+        pin = '  (pinned)' if k in frame.get('overridden', []) else ''
+        print(f"  {k:<12} {frame[k]}{pin}")
     print(f"  {'narrators':<12} {', '.join(frame['narrator_suggestions'])}")
+    if frame.get('owner_seed'):
+        print(f"  {'seed':<12} {frame['owner_seed']}")
 
-    ideas = sorted(res['ideas'], key=lambda i: (i['status'] != STATUS_PITCHED, -int(i.get('self_score') or 0)))
+    ideas = sorted(res['ideas'], key=lambda i: (i['status'] != STATUS_PITCHED, i.get('rank') or 999))
     print(f"\n=== IDEAS — run {res['run_id']} — {res['kept']} kept, {res['rejected']} rejected "
           f"— {res.get('model')}/{res.get('effort')}, {res.get('duration_seconds')}s ===")
+    for w in res.get('warnings') or []:
+        print(f"  ! {w}")
     for i in ideas:
         flag = ''
         if i['status'] == STATUS_REJECTED:
             flag = f"  [REJECTED similar {i['similarity_score']:.2f} to #{i['similar_to_id']}]"
-        print(f"\n#{i['id']}  [{i.get('self_score')}/10]  {i.get('working_title')}{flag}")
+        print(f"\n#{i['id']}  [rank {i.get('rank')}]  {i.get('working_title')}{flag}")
         print(f"   Narrator:  {i.get('narrator')}")
         print(f"   Logline:   {i.get('logline')}")
+        print(f"   Mechanism: {i.get('mechanism')}")
         print(f"   Wrong:     {i.get('first_wrong_thing')}")
         print(f"   Stuck:     {i.get('why_they_cannot_leave')}")
         print(f"   Logic:     {i.get('threat_logic')}")
@@ -599,16 +860,24 @@ def main(argv: Optional[list[str]] = None) -> int:
     sub = parser.add_subparsers(dest='cmd', required=True)
     g = sub.add_parser('generate', help='Roll a frame and pitch new premises')
     g.add_argument('--channel', required=True)
+    g.add_argument('--seed', default='', help="Owner's seed: extra constraint for every idea")
+    for k in FRAME_KEYS:
+        g.add_argument(f"--{k.replace('_', '-')}", dest=k, default=None,
+                       help=f'Pin the {k} (must match a configured option)')
     l = sub.add_parser('list', help='List stored premises')
     l.add_argument('--channel', required=True)
-    l.add_argument('--all', action='store_true', help='Include rejected_similar')
+    l.add_argument('--all', action='store_true', help='Include rejected_similar and discarded')
     l.add_argument('--limit', type=int, default=50)
     p = sub.add_parser('pick', help='Mark a premise as picked')
     p.add_argument('--id', type=int, required=True)
+    p.add_argument('--replace', action='store_true', help='Unpick the batch\'s current pick')
+    d = sub.add_parser('discard', help='Mark a premise as discarded')
+    d.add_argument('--id', type=int, required=True)
     args = parser.parse_args(argv)
 
     if args.cmd == 'generate':
-        res = generate_ideas(args.channel)
+        overrides = {k: getattr(args, k) for k in FRAME_KEYS if getattr(args, k)}
+        res = generate_ideas(args.channel, overrides=overrides, owner_seed=args.seed)
         if not res['success']:
             print(f"\nFAILED ({res.get('error_type')}): {res.get('error')}")
             return 1
@@ -617,22 +886,30 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if args.cmd == 'list':
         ensure_premises_table()
-        rows = get_premises(args.channel, include_rejected=args.all, limit=args.limit)
+        statuses = None if args.all else (STATUS_PITCHED, STATUS_PICKED)
+        rows = get_premises(args.channel, statuses=statuses, limit=args.limit)
         if not rows:
             print('No premises yet.')
         for r in rows:
             extra = f"  ~{r['similarity_score']} to #{r['similar_to_id']}" if r['status'] == STATUS_REJECTED else ''
-            print(f"#{r['id']:<5} {r['status']:<17} [{r['self_score']}/10] {r['working_title']}{extra}")
+            score = f"rank {r['rank']}" if r.get('rank') is not None else f"{r['self_score']}/10"
+            print(f"#{r['id']:<5} {r['status']:<17} [{score}] {r['working_title']}{extra}")
             print(f"       {r['logline']}")
         return 0
 
     if args.cmd == 'pick':
-        res = pick_premise(args.id)
+        res = pick_premise(args.id, replace=args.replace)
         if not res['success']:
-            print(res['error'])
+            hint = ' (use --replace to swap)' if res.get('error_type') == 'already_picked' else ''
+            print(res['error'] + hint)
             return 1
         print(f"Picked #{args.id}: {res['premise']['working_title']}")
         return 0
+
+    if args.cmd == 'discard':
+        res = set_premise_status(args.id, STATUS_DISCARDED)
+        print(f"Discarded #{args.id}: {res['premise']['working_title']}" if res['success'] else res['error'])
+        return 0 if res['success'] else 1
     return 1
 
 

@@ -1,12 +1,13 @@
 """
 test_idea_engine.py
 ===================
-Offline tests for utils/claude_headless.py and modules/idea_engine.py using a
-fake `claude` executable placed first on PATH (no real Claude call is made).
+Offline tests for utils/claude_headless.py, modules/idea_engine.py and the
+/ideas dashboard blueprint, using a fake `claude` executable placed first on
+PATH (no real Claude call is made) and an isolated temporary database.
 
 Input:  none
 Output: unittest results
-Logs:   logs/idea_engine.log, logs/claude_headless.log
+Logs:   logs/idea_engine.log, logs/claude_headless.log, logs/ideas_dashboard.log
 
 Run:
     venv312\\Scripts\\python.exe -m unittest tests.test_idea_engine -v
@@ -19,6 +20,7 @@ import random
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -37,7 +39,7 @@ _FAKE_DIR.mkdir()
 _DUMP_DIR.mkdir()
 
 _FAKE_PY = textwrap.dedent(r'''
-    import json, os, sys
+    import json, os, sys, time
     dump = os.environ["FAKE_DUMP_DIR"]
     prompt = sys.stdin.buffer.read().decode("utf-8")
     args = sys.argv[1:]
@@ -45,6 +47,7 @@ _FAKE_PY = textwrap.dedent(r'''
     json.dump({"argv": args, "env_keys": sorted(os.environ.keys()), "cwd": os.getcwd()},
               open(os.path.join(dump, "call.json"), "w", encoding="utf-8"))
     schema = json.loads(args[args.index("--json-schema") + 1])
+    time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
     mode = os.environ.get("FAKE_MODE", "ok")
     if mode == "limit":
         env = {"type": "result", "subtype": "success", "is_error": True,
@@ -69,15 +72,21 @@ _FAKE_PY = textwrap.dedent(r'''
             ("kiln", "pottery fired emerges glazed fingerprints potter never touched"),
         ]
         ideas = []
+        # FAKE_VARY=1: add per-call words so a new run is not a copy of the last one
+        # (ideas 0 and 1 share theirs, so they stay near-duplicates of each other).
+        base = "".join(chr(97 + c % 26) for c in os.urandom(6)) if os.environ.get("FAKE_VARY") == "1" else ""
         for i in range(n):
             t = topics[i % len(topics)]
+            if base:
+                salt = " ".join(f"q{base}{chr(97 + (0 if i == 1 else i))}{chr(97 + k)}" for k in range(20))
+                t = (t[0], t[1] + " " + salt)
             ideas.append({
                 "working_title": f"Title {i} {t[0]}", "logline": t[1],
                 "narrator": f"Narrator {i}", "first_wrong_thing": t[1],
-                "why_they_cannot_leave": "storm", "threat_logic": t[1],
+                "why_they_cannot_leave": "storm", "mechanism": t[1][:60], "threat_logic": t[1],
                 "escalation": ["a", "b", "c"], "ending_type": endings[i % len(endings)],
                 "ending_sketch": t[1], "opening_line": "It began quietly.",
-                "why_fresh": "fresh", "self_score": (i % 10) + 1})
+                "why_fresh": "fresh", "rank": n - i})
         env = {"type": "result", "subtype": "success", "is_error": False, "result": "",
                "structured_output": {"ideas": ideas}, "total_cost_usd": 0.0123,
                "duration_ms": 4321, "session_id": "s-ok"}
@@ -90,27 +99,41 @@ os.environ['PATH'] = str(_FAKE_DIR) + os.pathsep + os.environ['PATH']
 os.environ['FAKE_DUMP_DIR'] = str(_DUMP_DIR)
 
 # 3. Local modules (after env setup)
+from database import init_db  # noqa: E402
 from modules import idea_engine  # noqa: E402
 from utils import claude_headless  # noqa: E402
 from utils.config_loader import load_channel_config  # noqa: E402
 
 
+def _prompt() -> str:
+    """Return the prompt the fake claude last received."""
+    return (_DUMP_DIR / 'prompt.txt').read_text(encoding='utf-8')
+
+
 class IdeaEngineTests(unittest.TestCase):
-    """Fake-claude tests for the horror ideation stage."""
+    """Fake-claude tests for the horror ideation engine."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Create the schema in the temp database."""
+        init_db()
 
     def setUp(self) -> None:
         """Reset fake mode and load config."""
         os.environ['FAKE_MODE'] = 'ok'
+        os.environ['FAKE_SLEEP'] = '0'
+        os.environ['FAKE_VARY'] = '0'
         self.config = load_channel_config('horror')
 
     def test_placeholders_filled_and_env_stripped(self) -> None:
         """Every placeholder is filled; API key / auth token absent from child env; temp cwd."""
         res = idea_engine.generate_ideas('horror', self.config, rng=random.Random(1))
         self.assertTrue(res['success'], res)
-        prompt = (_DUMP_DIR / 'prompt.txt').read_text(encoding='utf-8')
+        prompt = _prompt()
         for key in idea_engine.PLACEHOLDERS:
             self.assertNotIn('{' + key + '}', prompt)
         self.assertIn(res['frame']['setting'], prompt)
+        self.assertNotIn("OWNER'S SEED", prompt, 'no seed line when no seed is given')
         call = json.loads((_DUMP_DIR / 'call.json').read_text(encoding='utf-8'))
         self.assertNotIn('ANTHROPIC_API_KEY', call['env_keys'])
         self.assertNotIn('ANTHROPIC_AUTH_TOKEN', call['env_keys'])
@@ -123,26 +146,88 @@ class IdeaEngineTests(unittest.TestCase):
         self.assertNotIn('--bare', argv)
         self.assertEqual(argv[argv.index('--model') + 1], 'sonnet')
         self.assertEqual(argv[argv.index('--tools') + 1], '')
+        schema = json.loads(argv[argv.index('--json-schema') + 1])
+        item = schema['properties']['ideas']['items']['properties']
+        self.assertIn('mechanism', item)
+        self.assertNotIn('self_score', item)
+        self.assertEqual(item['rank']['maximum'], self.config['ideation']['ideas_per_run'])
+
+    def test_overrides_and_seed(self) -> None:
+        """Pinned frame slots are used and the owner's seed goes into the prompt."""
+        ide = self.config['ideation']
+        pins = {'setting': ide['settings'][3], 'tone': ide['tones'][1], 'era': 'random'}
+        res = idea_engine.generate_ideas('horror', self.config, rng=random.Random(5),
+                                         overrides=pins, owner_seed='a lighthouse keeper who {setting} lies')
+        self.assertTrue(res['success'], res)
+        self.assertEqual(res['frame']['setting'], ide['settings'][3])
+        self.assertEqual(res['frame']['tone'], ide['tones'][1])
+        self.assertEqual(res['frame']['overridden'], ['setting', 'tone'])
+        prompt = _prompt()
+        self.assertIn("OWNER'S SEED — build every idea around this: a lighthouse keeper who {setting} lies", prompt)
+        with self.assertRaises(ValueError):
+            idea_engine.clean_overrides(ide, {'setting': 'not a configured setting'})
 
     def test_near_duplicates_rejected(self) -> None:
-        """Idea 1 duplicates idea 0 → rejected_similar; a second identical run rejects everything."""
+        """Title 1 duplicates Title 0 → rejected_similar; a second identical run rejects everything."""
         res = idea_engine.generate_ideas('horror', self.config, rng=random.Random(2))
         self.assertTrue(res['success'], res)
         by_title = {i['working_title']: i for i in res['ideas']}
-        dup = by_title['Title 1 frozen gauge']
-        self.assertEqual(dup['status'], 'rejected_similar')
-        self.assertEqual(dup['similar_to_id'], by_title['Title 0 frozen gauge']['id'])
+        # Ideas are stored best rank first, so Title 1 (rank 7) is stored before Title 0 (rank 8).
+        a, b = by_title['Title 0 frozen gauge'], by_title['Title 1 frozen gauge']
+        self.assertEqual(sorted([a['status'], b['status']]), ['pitched', 'rejected_similar'])
+        rejected = a if a['status'] == 'rejected_similar' else b
+        kept = b if rejected is a else a
+        self.assertEqual(rejected['similar_to_id'], kept['id'])
         res2 = idea_engine.generate_ideas('horror', self.config, rng=random.Random(3))
         self.assertEqual(res2['kept'], 0, 'identical ideas from an earlier run must all be rejected')
+
+    def test_ranks_repaired_and_duplicate_endings_warned(self) -> None:
+        """Non-unique ranks are renumbered 1..N; repeated ending types produce a warning."""
+        ideas = [{'rank': 2, 'ending_type': 'x'}, {'rank': 2, 'ending_type': 'x'}, {'rank': 1, 'ending_type': 'y'}]
+        warnings = idea_engine.check_batch(ideas)
+        self.assertEqual(sorted(i['rank'] for i in ideas), [1, 2, 3])
+        self.assertEqual(ideas[2]['rank'], 1)
+        self.assertTrue(any('renumbered' in w for w in warnings))
+        self.assertTrue(any('Ending types used more than once' in w for w in warnings))
+        good = [{'rank': 1, 'ending_type': 'a'}, {'rank': 2, 'ending_type': 'b'}]
+        self.assertEqual(idea_engine.check_batch(good), [])
+
+    def test_pick_one_per_batch_and_discarded_feed_history(self) -> None:
+        """Picking a second idea needs replace=True; discarded ideas still reach {previous_premises}."""
+        os.environ['FAKE_VARY'] = '1'
+        res = idea_engine.generate_ideas('horror', self.config, rng=random.Random(4))
+        kept = [i for i in res['ideas'] if i['status'] == 'pitched']
+        first, second, third = kept[0]['id'], kept[1]['id'], kept[2]['id']
+        self.assertTrue(idea_engine.pick_premise(first)['success'])
+        blocked = idea_engine.pick_premise(second)
+        self.assertFalse(blocked['success'])
+        self.assertEqual(blocked['error_type'], 'already_picked')
+        self.assertEqual(blocked['picked_id'], first)
+        swapped = idea_engine.pick_premise(second, replace=True)
+        self.assertTrue(swapped['success'])
+        self.assertEqual(swapped['unpicked_id'], first)
+        self.assertEqual(idea_engine.get_premise(first)['status'], 'pitched')
+        self.assertEqual(idea_engine.get_premise(second)['status'], 'picked')
+
+        self.assertTrue(idea_engine.set_premise_status(third, 'discarded')['success'])
+        title = idea_engine.get_premise(third)['working_title']
+        idea_engine.generate_ideas('horror', self.config, rng=random.Random(6))
+        self.assertIn(f"- {title}:", _prompt())
+
+    def test_ending_count_guard(self) -> None:
+        """A run is refused when there are fewer ending types than ideas per run."""
+        cfg = json.loads(json.dumps(self.config))
+        cfg['ideation']['ending_types'] = cfg['ideation']['ending_types'][:3]
+        res = idea_engine.generate_ideas('horror', cfg)
+        self.assertFalse(res['success'])
+        self.assertEqual(res['error_type'], 'setup')
 
     def test_jaccard_ignores_frame_words(self) -> None:
         """Words from the locked frame do not count toward similarity."""
         frame = {'setting': 'lighthouse island', 'threat_type': 'signal', 'era': 'present day',
                  'tone': 'dread', 'pov_device': 'logs'}
-        a = {'logline': 'lighthouse island signal dread keeper', 'first_wrong_thing': '',
-             'threat_logic': '', 'ending_sketch': ''}
-        b = {'logline': 'lighthouse island signal dread ferryman', 'first_wrong_thing': '',
-             'threat_logic': '', 'ending_sketch': ''}
+        a = {'logline': 'lighthouse island signal dread keeper'}
+        b = {'logline': 'lighthouse island signal dread ferryman'}
         ign = idea_engine.frame_words(frame)
         self.assertEqual(idea_engine.jaccard(idea_engine.idea_words(a, ign),
                                              idea_engine.idea_words(b, ign)), 0.0)
@@ -178,6 +263,89 @@ class IdeaEngineTests(unittest.TestCase):
             self.assertNotIn(f['setting'], ide['settings'][:half])
             self.assertNotIn(f['threat_type'], ide['threat_types'][:3])
             self.assertEqual(len(f['narrator_suggestions']), 5)
+
+
+class IdeasDashboardTests(unittest.TestCase):
+    """Flask tests for the /ideas page and its background generation endpoints."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Import the app (after env setup) and register the horror channel."""
+        init_db()
+        idea_engine.ensure_premises_table()
+        idea_engine.register_channel('horror', load_channel_config('horror'))
+        import app as app_module
+        cls.client = app_module.app.test_client()
+
+    def setUp(self) -> None:
+        """Reset fake mode."""
+        os.environ['FAKE_MODE'] = 'ok'
+        os.environ['FAKE_SLEEP'] = '0'
+        os.environ['FAKE_VARY'] = '0'
+
+    def _wait(self, timeout: float = 60) -> dict:
+        """Poll /api/ideas/status until it leaves 'running'."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            st = self.client.get('/api/ideas/status').get_json()
+            if st['status'] != 'running':
+                return st
+            time.sleep(0.3)
+        self.fail('generation did not finish')
+
+    def test_background_run_and_page(self) -> None:
+        """Generate returns 202 at once, status reports running then done, page shows the batch."""
+        os.environ['FAKE_SLEEP'] = '2'
+        os.environ['FAKE_VARY'] = '1'
+        t0 = time.time()
+        r = self.client.post('/api/ideas/generate', json={'channel': 'horror', 'setting': 'random',
+                                                          'seed': 'test seed'})
+        self.assertEqual(r.status_code, 202)
+        self.assertLess(time.time() - t0, 1.5, 'generate must return immediately')
+        st = self.client.get('/api/ideas/status').get_json()
+        self.assertEqual(st['status'], 'running')
+        self.assertEqual(self.client.post('/api/ideas/generate', json={'channel': 'horror'}).status_code, 409)
+        st = self._wait()
+        self.assertEqual(st['status'], 'done', st)
+        self.assertIsNotNone(st['run_id'])
+
+        page = self.client.get('/ideas')
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn(st['run_id'], html)
+        self.assertIn('Title 0 frozen gauge', html)
+        self.assertIn('similar to', html)
+        self.assertIn('test seed', html)
+        self.assertIn('href="/ideas"', html)  # nav link
+
+        rows = idea_engine.get_premises('horror', run_id=st['run_id'])
+        kept = [p for p in rows if p['status'] == 'pitched']
+        r1 = self.client.post(f"/api/ideas/{kept[0]['id']}/pick", json={})
+        self.assertEqual(r1.status_code, 200)
+        r2 = self.client.post(f"/api/ideas/{kept[1]['id']}/pick", json={})
+        self.assertEqual(r2.status_code, 409)
+        self.assertEqual(r2.get_json()['picked_id'], kept[0]['id'])
+        r3 = self.client.post(f"/api/ideas/{kept[1]['id']}/pick", json={'replace': True})
+        self.assertEqual(r3.status_code, 200)
+        self.assertEqual(self.client.post(f"/api/ideas/{kept[2]['id']}/discard").status_code, 200)
+        self.assertEqual(idea_engine.get_premise(kept[2]['id'])['status'], 'discarded')
+        filtered = self.client.get('/ideas?status=discarded').get_data(as_text=True)
+        self.assertIn(kept[2]['working_title'], filtered)
+
+    def test_usage_limit_message(self) -> None:
+        """A usage-limit run ends as failed with error_type usage_limit and the subscription message."""
+        os.environ['FAKE_MODE'] = 'limit'
+        r = self.client.post('/api/ideas/generate', json={'channel': 'horror'})
+        self.assertEqual(r.status_code, 202)
+        st = self._wait()
+        self.assertEqual(st['status'], 'failed')
+        self.assertEqual(st['error_type'], 'usage_limit')
+        self.assertIn('Subscription limit hit', st['message'])
+
+    def test_bad_override_rejected(self) -> None:
+        """An override that is not a configured option is refused with 400."""
+        r = self.client.post('/api/ideas/generate', json={'channel': 'horror', 'tone': 'made up'})
+        self.assertEqual(r.status_code, 400)
 
 
 if __name__ == '__main__':

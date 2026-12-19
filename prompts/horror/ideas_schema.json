@@ -1,7 +1,9 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["ideas"],
+  "required": [
+    "ideas"
+  ],
   "properties": {
     "ideas": {
       "type": "array",
@@ -11,28 +13,87 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "working_title", "logline", "narrator", "first_wrong_thing",
-          "why_they_cannot_leave", "threat_logic", "escalation", "ending_type",
-          "ending_sketch", "opening_line", "why_fresh", "self_score"
+          "working_title",
+          "logline",
+          "narrator",
+          "first_wrong_thing",
+          "why_they_cannot_leave",
+          "mechanism",
+          "threat_logic",
+          "escalation",
+          "ending_type",
+          "ending_sketch",
+          "opening_line",
+          "why_fresh",
+          "rank"
         ],
         "properties": {
-          "working_title":         {"type": "string", "minLength": 1, "maxLength": 80},
-          "logline":               {"type": "string", "minLength": 1, "maxLength": 320, "description": "At most 40 words."},
-          "narrator":              {"type": "string", "minLength": 1},
-          "first_wrong_thing":     {"type": "string", "minLength": 1},
-          "why_they_cannot_leave": {"type": "string", "minLength": 1},
-          "threat_logic":          {"type": "string", "minLength": 1},
+          "working_title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "logline": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 320,
+            "description": "At most 40 words."
+          },
+          "narrator": {
+            "type": "string",
+            "minLength": 1
+          },
+          "first_wrong_thing": {
+            "type": "string",
+            "minLength": 1
+          },
+          "why_they_cannot_leave": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mechanism": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "How the threat spreads or acts. At most 12 words."
+          },
+          "threat_logic": {
+            "type": "string",
+            "minLength": 1
+          },
           "escalation": {
             "type": "array",
             "minItems": 3,
             "maxItems": 3,
-            "items": {"type": "string", "minLength": 1}
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           },
-          "ending_type":           {"type": "string", "minLength": 1},
-          "ending_sketch":         {"type": "string", "minLength": 1},
-          "opening_line":          {"type": "string", "minLength": 1, "maxLength": 160, "description": "At most 20 words."},
-          "why_fresh":             {"type": "string", "minLength": 1},
-          "self_score":            {"type": "integer", "minimum": 1, "maximum": 10}
+          "ending_type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ending_sketch": {
+            "type": "string",
+            "minLength": 1
+          },
+          "opening_line": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "At most 20 words."
+          },
+          "why_fresh": {
+            "type": "string",
+            "minLength": 1
+          },
+          "rank": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8,
+            "description": "1 = best. Unique within the batch."
+          }
         }
       }
     }

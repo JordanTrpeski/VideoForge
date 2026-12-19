@@ -10,6 +10,9 @@ Tone:        {tone}
 POV device:  {pov_device}
 
 The frame is fixed. Vary everything else: who the narrator is, what goes wrong first, why they stay, how the threat works, and how it ends.
+{owner_seed}
+== MECHANISMS — EVERY IDEA DIFFERENT ==
+Each premise must use a DIFFERENT threat mechanism: how the threat spreads, chooses its victims or acts on the world. Different wording for the same mechanism does not count. If two ideas both spread "by hearing a phrase", or both "copy whoever watches", they overlap and one must be replaced. State each idea's mechanism in at most 12 words in the mechanism field, and check the whole batch before answering: no two mechanisms may overlap.
 
 == NARRATORS ==
 Suggested narrator roles for this batch: {narrator_suggestions}
@@ -17,7 +20,7 @@ Use these first. You may invent other specific jobs if they fit the setting bett
 
 == ENDINGS ==
 Allowed ending types: {ending_types}
-Every premise's ending_type must be copied exactly from that list. Across the batch, use at least 3 different ending types.
+Every premise's ending_type must be copied exactly from that list. No two premises may share an ending_type: each idea in the batch uses a different one.
 
 == WHAT MAKES A GOOD PREMISE ==
 1. A concrete first "wrong thing": one specific, small, checkable detail the narrator notices (a sound, a number, an object out of place) — not "a feeling" or "a presence".
@@ -44,10 +47,11 @@ Return exactly {ideas_per_run} ideas in the structured format. For each:
 - narrator: role (and name if given), e.g. "Dana, overnight elevator technician"
 - first_wrong_thing: the specific first detail that is off
 - why_they_cannot_leave: the concrete reason they stay
+- mechanism: how the threat spreads or acts, at most 12 words; no two ideas may overlap
 - threat_logic: the rules the threat follows, in 1–3 sentences
 - escalation: exactly 3 beats
-- ending_type: copied exactly from the allowed list
+- ending_type: copied exactly from the allowed list, different for every idea
 - ending_sketch: how it ends, in 1–3 sentences
 - opening_line: the first spoken line of the episode, at most 20 words
 - why_fresh: one sentence on what makes this different from the obvious version and from the already-pitched list
-- self_score: your honest 1–10 rating of the premise's strength (use the full range; not everything is an 8)
+- rank: your honest ranking of this premise within the batch, 1 = strongest, {ideas_per_run} = weakest. Every idea gets a different rank, using each number from 1 to {ideas_per_run} exactly once.
