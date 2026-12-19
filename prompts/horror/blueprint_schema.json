@@ -1,0 +1,92 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "title_options", "thumbnail_text_options", "promise", "narrator", "threat_bible",
+    "reveal_schedule", "planted_details", "opening_text", "beats", "ending", "content_flags"
+  ],
+  "properties": {
+    "title_options": {
+      "type": "array", "minItems": 3, "maxItems": 3,
+      "items": {"type": "string", "minLength": 1, "maxLength": 60}
+    },
+    "thumbnail_text_options": {
+      "type": "array", "minItems": 3, "maxItems": 3,
+      "items": {"type": "string", "minLength": 1, "maxLength": 40, "description": "At most 4 words."}
+    },
+    "promise": {"type": "string", "minLength": 1, "description": "One sentence: what the viewer is promised."},
+    "narrator": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "age", "job", "voice_notes"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "age": {"type": "integer", "minimum": 18, "maximum": 99},
+        "job": {"type": "string", "minLength": 1},
+        "voice_notes": {
+          "type": "array", "minItems": 2, "maxItems": 3,
+          "items": {"type": "string", "minLength": 1},
+          "description": "Concrete speech habits."
+        }
+      }
+    },
+    "threat_bible": {
+      "type": "object", "additionalProperties": false,
+      "required": ["what_it_is", "rules_or_behaviour", "never_explained"],
+      "properties": {
+        "what_it_is": {"type": "string", "minLength": 1},
+        "rules_or_behaviour": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "never_explained": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "reveal_schedule": {
+      "type": "array", "minItems": 2,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["beat_index", "what_is_revealed"],
+        "properties": {
+          "beat_index": {"type": "integer", "minimum": 1},
+          "what_is_revealed": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "planted_details": {
+      "type": "array", "minItems": 2, "maxItems": 3,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["detail", "planted_at_beat", "pays_off_at_beat"],
+        "properties": {
+          "detail": {"type": "string", "minLength": 1},
+          "planted_at_beat": {"type": "integer", "minimum": 1},
+          "pays_off_at_beat": {"type": "integer", "minimum": 1}
+        }
+      }
+    },
+    "opening_text": {"type": "string", "minLength": 1, "description": "The literal first 80-100 words of narration."},
+    "beats": {
+      "type": "array", "minItems": 8, "maxItems": 12,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["index", "label", "start_second", "purpose", "summary", "tension", "word_budget"],
+        "properties": {
+          "index": {"type": "integer", "minimum": 1},
+          "label": {"type": "string", "minLength": 1, "maxLength": 60},
+          "start_second": {"type": "integer", "minimum": 0},
+          "purpose": {"type": "string", "minLength": 1},
+          "summary": {"type": "string", "minLength": 1},
+          "tension": {"type": "integer", "minimum": 1, "maximum": 10},
+          "word_budget": {"type": "integer", "minimum": 1}
+        }
+      }
+    },
+    "ending": {
+      "type": "object", "additionalProperties": false,
+      "required": ["type", "what_happens", "final_line"],
+      "properties": {
+        "type": {"type": "string", "minLength": 1},
+        "what_happens": {"type": "string", "minLength": 1},
+        "final_line": {"type": "string", "minLength": 1}
+      }
+    },
+    "content_flags": {"type": "array", "items": {"type": "string", "minLength": 1}}
+  }
+}

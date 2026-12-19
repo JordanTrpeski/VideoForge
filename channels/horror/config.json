@@ -20,6 +20,21 @@
       "edit":      {"model": "sonnet", "effort": "medium"}
     }
   },
+  "blueprint": {
+    "prompt_file": "prompts/horror/blueprint_prompt.txt",
+    "schema_file": "prompts/horror/blueprint_schema.json",
+    "output_dir": "output/scripts",
+    "word_budget_tolerance": 0.05,
+    "beats_min": 8,
+    "beats_max": 12,
+    "opening_words_min": 80,
+    "opening_words_max": 100,
+    "title_max_chars": 60,
+    "thumbnail_max_words": 4,
+    "ending_window_seconds": 90,
+    "clickbait_words": ["shocking", "insane", "you won't believe", "gone wrong", "must watch",
+                        "terrifying", "scariest", "real footage", "100%", "omg"]
+  },
   "ideation": {
     "ideas_per_run": 8,
     "history_in_prompt": 40,

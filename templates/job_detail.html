@@ -28,6 +28,10 @@
     {% endif %}
 </div>
 
+{% if horror_bp %}
+{% include 'horror_blueprint.html' %}
+{% endif %}
+
 <!-- Reddit hook-selection gate -->
 {% if job.status == 'script_done' and script_data and script_data.hooks %}
 <div class="card rounded-lg p-5 mb-5" style="border-left:3px solid var(--amber, #f59e0b)">
@@ -328,6 +332,7 @@
     {% endif %}
 </div>
 
+{% if not horror_bp %}
 <!-- Phase 14 Block 7 — Export prompt / Import external script -->
 <div id="external-model" class="card rounded-lg p-5 mb-5">
     <h2 class="font-semibold text-white text-sm mb-2">External model escalation</h2>
@@ -391,6 +396,8 @@
 })();
 </script>
 
+{% endif %}{# end non-horror external model block #}
+
 <!-- Script editor — hidden until toggled -->
 {% if script_data %}
 <div id="script-editor" class="card rounded-lg p-5 mb-5 hidden">
@@ -453,6 +460,7 @@
 </div>
 {% endif %}
 
+{% if not horror_bp %}
 <div class="grid grid-cols-2 gap-5 mb-5">
     <!-- Script preview -->
     {% if script_data %}
@@ -554,6 +562,8 @@
         {% endif %}
     </div>
 </div>
+
+{% endif %}{# end non-horror script/metadata grid #}
 
 <!-- Video player -->
 {% if video_url %}

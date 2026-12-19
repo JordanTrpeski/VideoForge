@@ -26,6 +26,10 @@
                 <span class="text-white font-semibold text-sm">{{ p.working_title }}</span>
                 {{ status_badge(p.status) }}
                 <span class="text-xs font-mono" style="color:var(--muted)">id {{ p.id }}</span>
+                {% if p.status == 'picked' and p.job_id %}
+                <a href="/jobs/{{ p.job_id }}" class="text-xs text-blue-400 hover:underline"
+                   onclick="event.stopPropagation()">job {{ p.job_id }} &rarr;</a>
+                {% endif %}
             </div>
             <div class="flex flex-wrap gap-x-4 gap-y-0.5 mt-1 text-xs" style="color:var(--muted)">
                 <span><span class="text-slate-400">Narrator:</span> {{ p.narrator or '—' }}</span>
@@ -41,7 +45,7 @@
         <div class="flex items-center gap-1.5 flex-shrink-0">
             {% if p.status == 'picked' %}
             <button type="button" class="btn btn-ghost" style="padding:3px 10px;font-size:11px"
-                    onclick="ideaAction({{ p.id }}, 'restore')">Unpick</button>
+                    onclick="if (confirm('Unpick this idea? Its job {{ p.job_id or '' }} will be archived.')) ideaAction({{ p.id }}, 'restore')">Unpick</button>
             {% elif p.status == 'discarded' %}
             <button type="button" class="btn btn-ghost" style="padding:3px 10px;font-size:11px"
                     onclick="ideaAction({{ p.id }}, 'restore')">Restore</button>
@@ -51,7 +55,7 @@
             {% endif %}
             {% if p.status != 'discarded' %}
             <button type="button" class="btn btn-ghost" style="padding:3px 10px;font-size:11px"
-                    onclick="ideaAction({{ p.id }}, 'discard')">Discard</button>
+                    onclick="{% if p.status == 'picked' %}if (confirm('Discard the picked idea? Its job will be archived.')) {% endif %}ideaAction({{ p.id }}, 'discard')">Discard</button>
             {% endif %}
         </div>
     </div>
@@ -66,7 +70,7 @@
     <div class="text-xs mt-3 text-slate-500 cursor-pointer hover:text-slate-300 select-none"
          onclick="toggleDetails(this)">{% if expanded %}Hide details ▾{% else %}{% if rejected %}Show idea ▸{% else %}Details ▸{% endif %}{% endif %}</div>
     <div class="idea-details {% if not expanded %}hidden{% endif %} mt-3 space-y-3 text-xs">
-        {% for label, key in [('Mechanism', 'mechanism'), ('First wrong thing', 'first_wrong_thing'),
+        {% for label, key in [('Core threat', 'core_threat'), ('First wrong thing', 'first_wrong_thing'),
                               ("Why they can't leave", 'why_they_cannot_leave'), ('Threat logic', 'threat_logic')] %}
         {% if p[key] %}
         <div>
@@ -287,11 +291,11 @@ async function ideaAction(id, action) {
 async function pickIdea(id) {
     let r = await postJson(`/api/ideas/${id}/pick`, {replace: false});
     if (!r.ok && r.data.error_type === 'already_picked') {
-        if (!confirm(`#${r.data.picked_id} "${r.data.picked_title}" is already picked in this batch.\n\nUnpick it and pick #${id} instead?`)) return;
+        if (!confirm(`#${r.data.picked_id} "${r.data.picked_title}" is already picked in this batch.\n\nUnpick it (its job is archived) and pick #${id} instead?`)) return;
         r = await postJson(`/api/ideas/${id}/pick`, {replace: true});
     }
     if (!r.ok) { alert(r.data.error || 'Could not pick idea'); return; }
-    location.reload();
+    location.href = r.data.redirect || location.href;
 }
 
 function showRunning(st) {

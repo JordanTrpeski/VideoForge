@@ -292,9 +292,10 @@ def create_job(
     source: str = 'manual',
     source_selftext: Optional[str] = None,
     channel_id: str = 'engineering_brief',
+    status: str = 'queued',
 ) -> None:
     """
-    Insert a new job row with status='queued'.
+    Insert a new job row (status='queued' unless given).
 
     Args:
         job_id (str):          Unique identifier e.g. '001'.
@@ -306,21 +307,24 @@ def create_job(
         source_selftext (str): Raw source story text the script engine rewrites
                                (Reddit mode only — None for standard jobs).
         channel_id (str):      Channel this job belongs to (default 'engineering_brief').
+        status (str):          Initial status. Anything other than 'queued' keeps the
+                               job out of the batch runner from the moment it exists
+                               (horror jobs start at 'premise_picked').
 
     Returns:
         None
     """
     logger.info(
         f"[JOB {job_id}] Creating job — topic: '{topic}', bucket: {bucket}, "
-        f"hook: {hook_style}, mode: {mode}, source: {source}, channel: {channel_id}"
+        f"hook: {hook_style}, mode: {mode}, source: {source}, channel: {channel_id}, status: {status}"
     )
     conn = get_connection()
     try:
         conn.execute(
             """INSERT INTO jobs (id, topic, bucket, hook_style, status,
                                  mode, source, source_selftext, channel_id)
-               VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)""",
-            (job_id, topic, bucket, hook_style, mode, source, source_selftext, channel_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (job_id, topic, bucket, hook_style, status, mode, source, source_selftext, channel_id)
         )
         conn.commit()
         logger.info(f"[JOB {job_id}] Job created successfully")

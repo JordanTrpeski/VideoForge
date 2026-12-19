@@ -1,0 +1,348 @@
+{# Horror job — Prompt 2 blueprint review. Included by job_detail.html when job.mode == 'horror'. #}
+{% set hb = horror_bp %}
+{% set bp = hb.bp %}
+{% set st = hb.state %}
+{% macro mmss(sec) -%}{{ '%d:%02d'|format((sec or 0) // 60, (sec or 0) % 60) }}{%- endmacro %}
+
+<!-- Source premise -->
+{% if hb.premise %}
+<div class="text-xs mb-4" style="color:var(--muted)">
+    From premise <a href="/ideas" class="text-blue-400 hover:underline">#{{ hb.premise.id }} {{ hb.premise.working_title }}</a>
+    {% if hb.premise.frame %} · {{ hb.premise.frame.setting }}{% endif %}
+</div>
+{% endif %}
+
+<!-- Run status -->
+<div id="bp-running" class="card rounded-lg p-4 mb-5 {% if st.status != 'running' %}hidden{% endif %}"
+     style="border-left:3px solid #3b82f6">
+    <div class="flex items-center gap-2 text-sm text-blue-300">
+        <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M22 12a10 10 0 00-10-10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        <span>Writing the blueprint (Opus, high effort — usually 3–6 minutes)… <span id="bp-elapsed" class="font-mono">{{ st.elapsed|int }}s</span></span>
+    </div>
+</div>
+<div id="bp-error" class="mb-5 px-4 py-3 rounded-lg text-sm
+     {% if st.status in ('failed', 'interrupted') %}{% if st.error_type == 'usage_limit' %}bg-amber-950 text-amber-300 border border-amber-800{% else %}bg-red-950 text-red-300 border border-red-800{% endif %}{% else %}hidden{% endif %}">
+    {% if st.status in ('failed', 'interrupted') %}
+    <div class="font-medium">{{ st.message }}</div>
+    {% if st.error and st.error_type != 'usage_limit' %}<div class="text-xs mt-1 opacity-75 font-mono">{{ st.error }}</div>{% endif %}
+    {% endif %}
+</div>
+
+{% if not bp %}
+{% if st.status != 'running' %}
+<div class="card rounded-lg p-8 mb-5 text-center">
+    <p class="text-sm text-slate-300 mb-1">No blueprint yet.</p>
+    <p class="text-xs mb-4" style="color:var(--muted)">Prompt 2 turns the picked premise into a beat-by-beat plan.</p>
+    {% if job.status != 'archived' %}
+    <button type="button" class="btn btn-primary" onclick="bpRegenerate('')">Generate blueprint</button>
+    {% endif %}
+</div>
+{% endif %}
+{% else %}
+
+<!-- Header: version, warnings -->
+<div class="flex items-center justify-between mb-3">
+    <h2 class="font-semibold text-white text-sm">
+        Blueprint <span class="badge badge-purple ml-1">v{{ hb.wrapper.version }}</span>
+        {% if hb.approved %}<span class="badge badge-green ml-1">approved</span>{% endif %}
+    </h2>
+    <span class="text-xs font-mono" style="color:var(--muted)">
+        {{ hb.wrapper.model }}/{{ hb.wrapper.effort }} · {{ hb.wrapper.duration_seconds }}s · {{ (hb.wrapper.created_at or '')[:16]|replace('T', ' ') }}
+    </span>
+</div>
+
+{% if hb.warnings %}
+<div class="px-4 py-3 rounded-lg text-sm mb-5 bg-amber-950 text-amber-300 border border-amber-800">
+    <div class="font-medium mb-1">{{ hb.warnings|length }} check{% if hb.warnings|length != 1 %}s{% endif %} failed</div>
+    <ul class="list-disc list-inside text-xs space-y-0.5">
+        {% for w in hb.warnings %}<li>{{ w }}</li>{% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+<!-- Promise -->
+<div class="card rounded-lg p-5 mb-5" style="border-left:3px solid #c084fc">
+    <p class="font-semibold text-slate-400 uppercase tracking-wider mb-1" style="font-size:10px">The promise</p>
+    <p class="text-base text-white leading-snug">{{ bp.promise }}</p>
+</div>
+
+<!-- Picks + opening (approve form) -->
+<div class="card rounded-lg p-5 mb-5" style="{% if hb.approved %}border-left:3px solid #22c55e{% endif %}">
+    <div class="grid grid-cols-2 gap-6 mb-5">
+        <div>
+            <p class="text-xs font-semibold text-slate-400 mb-2 uppercase tracking-wider">Title</p>
+            <div class="space-y-2">
+                {% for t in bp.title_options %}
+                <label class="flex items-start gap-2 p-2 rounded cursor-pointer hover:bg-slate-800/50" style="border:1px solid var(--border)">
+                    <input type="radio" name="bp-title" value="{{ loop.index0 }}" class="mt-0.5"
+                           {% if (hb.approved and hb.approved.title_index == loop.index0) or (not hb.approved and loop.first) %}checked{% endif %}>
+                    <span class="text-slate-200 text-sm leading-snug">{{ t }}
+                        <span class="text-xs ml-1" style="color:var(--muted)">{{ t|length }}</span></span>
+                </label>
+                {% endfor %}
+            </div>
+        </div>
+        <div>
+            <p class="text-xs font-semibold text-slate-400 mb-2 uppercase tracking-wider">Thumbnail text</p>
+            <div class="space-y-2">
+                {% for t in bp.thumbnail_text_options %}
+                <label class="flex items-start gap-2 p-2 rounded cursor-pointer hover:bg-slate-800/50" style="border:1px solid var(--border)">
+                    <input type="radio" name="bp-thumb" value="{{ loop.index0 }}" class="mt-0.5"
+                           {% if (hb.approved and hb.approved.thumbnail_index == loop.index0) or (not hb.approved and loop.first) %}checked{% endif %}>
+                    <span class="text-white text-sm font-bold tracking-wide uppercase">{{ t }}</span>
+                </label>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <div class="flex items-center justify-between mb-1">
+        <p class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Opening text</p>
+        <span id="bp-opening-count" class="text-xs font-mono" style="color:var(--muted)"></span>
+    </div>
+    <textarea id="bp-opening" class="inp leading-relaxed" rows="6" oninput="bpCountOpening()">{{ hb.approved.opening_text if hb.approved else bp.opening_text }}</textarea>
+
+    <div class="flex items-center gap-2 mt-4">
+        <button type="button" id="bp-approve-btn" class="btn btn-success" onclick="bpApprove()">
+            {% if hb.approved %}Save approval again{% else %}Approve blueprint{% endif %}
+        </button>
+        {% if hb.approved %}
+        <span class="text-xs text-green-400">Approved {{ (hb.approved.approved_at or '')[:16]|replace('T', ' ') }}{% if hb.approved.opening_edited %} · opening edited{% endif %}</span>
+        {% endif %}
+    </div>
+</div>
+
+<div class="grid grid-cols-3 gap-5 mb-5">
+    <!-- Narrator -->
+    <div class="card rounded-lg p-5">
+        <p class="font-semibold text-slate-400 uppercase tracking-wider mb-2" style="font-size:10px">Narrator</p>
+        <p class="text-white font-semibold">{{ bp.narrator.name }}<span class="text-slate-400 font-normal">, {{ bp.narrator.age }}</span></p>
+        <p class="text-xs text-slate-300 mb-3">{{ bp.narrator.job }}</p>
+        <p class="font-semibold text-slate-400 uppercase tracking-wider mb-1" style="font-size:10px">Voice</p>
+        <ul class="list-disc list-inside text-xs text-slate-300 space-y-1">
+            {% for v in bp.narrator.voice_notes %}<li>{{ v }}</li>{% endfor %}
+        </ul>
+    </div>
+    <!-- Ending -->
+    <div class="card rounded-lg p-5">
+        <p class="font-semibold text-slate-400 uppercase tracking-wider mb-2" style="font-size:10px">Ending</p>
+        <span class="badge badge-gray mb-2">{{ bp.ending.type }}</span>
+        <p class="text-xs text-slate-300 leading-relaxed mb-3">{{ bp.ending.what_happens }}</p>
+        <p class="text-sm italic text-blue-300">&ldquo;{{ bp.ending.final_line }}&rdquo;</p>
+    </div>
+    <!-- Content flags -->
+    <div class="card rounded-lg p-5" style="{% if bp.content_flags %}border-left:3px solid #ef4444{% endif %}">
+        <p class="font-semibold text-slate-400 uppercase tracking-wider mb-2" style="font-size:10px">Content flags</p>
+        {% if bp.content_flags %}
+        <ul class="space-y-1.5">
+            {% for f in bp.content_flags %}
+            <li class="text-xs px-2 py-1.5 rounded bg-red-950 text-red-300 border border-red-900">{{ f }}</li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="text-xs text-green-400">None flagged.</p>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Beat timeline -->
+<div id="bp-beats" class="card rounded-lg p-5 mb-5">
+    <div class="flex items-center justify-between mb-4">
+        <h2 class="font-semibold text-white text-sm">Beats <span class="badge badge-gray ml-1">{{ hb.beats|length }}</span></h2>
+        <span class="text-xs font-mono {% if hb.stats.budget_ok %}text-green-400{% else %}text-amber-400{% endif %}">
+            {{ '{:,}'.format(hb.stats.budget_total or 0) }} / {{ '{:,}'.format(hb.word_target) }} words
+            ({{ '%+.1f'|format(hb.stats.budget_diff_pct or 0) }}%)
+        </span>
+    </div>
+    <div class="relative">
+        <div class="absolute top-0 bottom-0" style="left:67px;width:2px;background:var(--border)"></div>
+        {% for b in hb.beats %}
+        {% set t = b.tension or 0 %}
+        <div class="relative flex gap-4 pb-5 last:pb-0">
+            <div class="w-12 flex-shrink-0 text-right pt-0.5">
+                <span class="text-xs font-mono text-slate-400">{{ mmss(b.start_second) }}</span>
+            </div>
+            <div class="flex-shrink-0 relative z-10 mt-1.5" style="width:10px;height:10px;border-radius:9999px;margin-left:-1px;
+                 background:{% if t >= 8 %}#ef4444{% elif t >= 5 %}#f59e0b{% else %}#3b82f6{% endif %}"></div>
+            <div class="flex-1 min-w-0">
+                <div class="flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="text-xs font-mono" style="color:var(--muted)">{{ b.index }}</span>
+                        <span class="text-white font-semibold text-sm">{{ b.label }}</span>
+                    </div>
+                    <div class="flex items-center gap-3 flex-shrink-0">
+                        <div class="flex items-center gap-1.5" title="Tension {{ t }}/10">
+                            <div class="h-1.5 rounded-full" style="width:80px;background:#263148">
+                                <div class="h-1.5 rounded-full" style="width:{{ t * 10 }}%;background:{% if t >= 8 %}#ef4444{% elif t >= 5 %}#f59e0b{% else %}#3b82f6{% endif %}"></div>
+                            </div>
+                            <span class="text-xs font-mono text-slate-400 w-4">{{ t }}</span>
+                        </div>
+                        <span class="text-xs font-mono text-slate-400 w-16 text-right">{{ b.word_budget }} w</span>
+                    </div>
+                </div>
+                <p class="text-xs italic mt-0.5" style="color:var(--muted)">{{ b.purpose }}</p>
+                <p class="text-sm text-slate-300 leading-relaxed mt-1">{{ b.summary }}</p>
+                {% for kind, text in hb.beat_marks.get(b.index, []) %}
+                <div class="text-xs mt-1.5 flex items-start gap-1.5">
+                    {% if kind == 'reveal' %}<span class="badge badge-blue">reveal</span>
+                    {% elif kind == 'plant' %}<span class="badge badge-purple">plant</span>
+                    {% else %}<span class="badge badge-green">payoff</span>{% endif %}
+                    <span class="text-slate-400 leading-snug">{{ text }}</span>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
+<div class="grid grid-cols-2 gap-5 mb-5">
+    <!-- Threat bible -->
+    <div class="card rounded-lg p-5">
+        <h2 class="font-semibold text-white text-sm mb-3">Threat bible</h2>
+        <p class="text-sm text-slate-200 leading-relaxed mb-3">{{ bp.threat_bible.what_it_is }}</p>
+        <p class="font-semibold text-slate-400 uppercase tracking-wider mb-1" style="font-size:10px">Rules / behaviour</p>
+        <ul class="list-disc list-inside text-xs text-slate-300 space-y-1 mb-3">
+            {% for r in bp.threat_bible.rules_or_behaviour %}<li>{{ r }}</li>{% endfor %}
+        </ul>
+        <p class="font-semibold text-slate-400 uppercase tracking-wider mb-1" style="font-size:10px">Never explained</p>
+        <ul class="list-disc list-inside text-xs text-slate-300 space-y-1">
+            {% for r in bp.threat_bible.never_explained %}<li>{{ r }}</li>{% endfor %}
+        </ul>
+    </div>
+    <div class="space-y-5">
+        <!-- Reveal schedule -->
+        <div class="card rounded-lg p-5">
+            <h2 class="font-semibold text-white text-sm mb-3">Reveal schedule</h2>
+            <ol class="space-y-2">
+                {% for r in bp.reveal_schedule %}
+                <li class="flex gap-3 text-xs">
+                    <span class="badge badge-blue flex-shrink-0">beat {{ r.beat_index }}</span>
+                    <span class="text-slate-300 leading-snug">{{ r.what_is_revealed }}</span>
+                </li>
+                {% endfor %}
+            </ol>
+        </div>
+        <!-- Planted details -->
+        <div class="card rounded-lg p-5">
+            <h2 class="font-semibold text-white text-sm mb-3">Planted details</h2>
+            <div class="space-y-3">
+                {% for d in bp.planted_details %}
+                <div class="text-xs">
+                    <p class="text-slate-200 mb-1">#{{ loop.index }} {{ d.detail }}</p>
+                    <div class="flex items-center gap-2">
+                        <span class="badge badge-purple">plant · beat {{ d.planted_at_beat }}</span>
+                        <svg class="w-6 h-3" viewBox="0 0 24 12" fill="none" stroke="#4b5a72" stroke-width="2"><path d="M0 6h20M15 1l6 5-6 5"/></svg>
+                        <span class="badge badge-green">payoff · beat {{ d.pays_off_at_beat }}</span>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<!-- Regenerate -->
+{% if job.status != 'archived' and (bp or st.status in ('failed', 'interrupted')) %}
+<div class="card rounded-lg p-5 mb-5">
+    <div class="flex items-center justify-between mb-2">
+        <h2 class="font-semibold text-white text-sm">Regenerate</h2>
+        {% if hb.versions %}
+        <span class="text-xs" style="color:var(--muted)">Earlier versions kept: {{ hb.versions|join(', ') }}</span>
+        {% endif %}
+    </div>
+    <textarea id="bp-notes" class="inp mb-3" rows="3"
+              placeholder="Notes for the next version, e.g. make the narrator older, cut the mirror beat, end on the phone ringing"></textarea>
+    <button type="button" id="bp-regen-btn" class="btn btn-ghost" onclick="bpRegenerate(document.getElementById('bp-notes').value)">
+        Regenerate blueprint
+    </button>
+</div>
+{% endif %}
+
+<script>
+(function () {
+    const JOB = {{ job.id|tojson }};
+    let timer = null;
+
+    window.bpCountOpening = function () {
+        const el = document.getElementById('bp-opening');
+        const out = document.getElementById('bp-opening-count');
+        if (!el || !out) return;
+        const n = el.value.split(/\s+/).filter(w => /[A-Za-z0-9]/.test(w)).length;
+        out.textContent = n + ' words';
+    };
+
+    async function postJson(url, body) {
+        const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                      body: JSON.stringify(body || {})});
+        let data = {};
+        try { data = await res.json(); } catch (e) {}
+        return {ok: res.ok, status: res.status, data};
+    }
+
+    function setBusy(busy) {
+        ['bp-approve-btn', 'bp-regen-btn'].forEach(id => {
+            const b = document.getElementById(id);
+            if (!b) return;
+            b.disabled = busy; b.style.opacity = busy ? '.5' : ''; b.style.cursor = busy ? 'not-allowed' : '';
+        });
+    }
+
+    function showError(st) {
+        const box = document.getElementById('bp-error');
+        const limit = st.error_type === 'usage_limit';
+        box.className = 'mb-5 px-4 py-3 rounded-lg text-sm ' + (limit
+            ? 'bg-amber-950 text-amber-300 border border-amber-800'
+            : 'bg-red-950 text-red-300 border border-red-800');
+        box.innerHTML = '';
+        const t = document.createElement('div');
+        t.className = 'font-medium';
+        t.textContent = st.message || 'Blueprint generation failed';
+        box.appendChild(t);
+        if (st.error && !limit) {
+            const raw = document.createElement('div');
+            raw.className = 'text-xs mt-1 opacity-75 font-mono';
+            raw.textContent = st.error;
+            box.appendChild(raw);
+        }
+    }
+
+    async function poll() {
+        let st;
+        try { st = await (await fetch(`/api/blueprint/${JOB}/status`)).json(); } catch (e) { return; }
+        if (st.status === 'running') {
+            document.getElementById('bp-running').classList.remove('hidden');
+            document.getElementById('bp-elapsed').textContent = Math.round(st.elapsed || 0) + 's';
+            setBusy(true);
+            clearTimeout(timer);
+            timer = setTimeout(poll, 2000);
+            return;
+        }
+        location.reload();
+    }
+
+    window.bpRegenerate = async function (notes) {
+        const r = await postJson(`/api/blueprint/${JOB}/regenerate`, {notes: notes || ''});
+        if (!r.ok) { showError({message: r.data.error || 'Could not start'}); return; }
+        document.getElementById('bp-error').classList.add('hidden');
+        document.getElementById('bp-running').classList.remove('hidden');
+        setBusy(true);
+        timer = setTimeout(poll, 1000);
+    };
+
+    window.bpApprove = async function () {
+        const title = document.querySelector('input[name="bp-title"]:checked');
+        const thumb = document.querySelector('input[name="bp-thumb"]:checked');
+        if (!title || !thumb) { alert('Pick a title and a thumbnail text first.'); return; }
+        const r = await postJson(`/api/blueprint/${JOB}/approve`, {
+            title_index: parseInt(title.value, 10), thumbnail_index: parseInt(thumb.value, 10),
+            opening_text: document.getElementById('bp-opening').value});
+        if (!r.ok) { alert(r.data.error || 'Could not approve'); return; }
+        location.reload();
+    };
+
+    bpCountOpening();
+    {% if st.status == 'running' %}setBusy(true); timer = setTimeout(poll, 2000);{% endif %}
+})();
+</script>

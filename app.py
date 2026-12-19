@@ -574,6 +574,9 @@ def _status_color(status: str) -> str:
         'captioning': 'blue', 'metadata': 'blue', 'review': 'amber',
         'uploading': 'purple', 'posted': 'green', 'failed': 'red',
         'candidate': 'gray', 'archived': 'gray',
+        # Horror stage 1 (premise → blueprint); never picked up by the batch runner
+        'premise_picked': 'purple', 'blueprinting': 'blue',
+        'blueprint_review': 'amber', 'blueprint_approved': 'green',
     }
     return mapping.get(status, 'gray')
 
@@ -769,8 +772,15 @@ def job_detail(job_id):
         elif lrp and Path(lrp).exists():
             linked_video_url = f'/output/videos/{lid}_raw.mp4'
 
+    # Horror jobs: blueprint review (Prompt 2) instead of the engineering cards
+    horror_bp = None
+    if job.get('mode') == 'horror':
+        from ideas_dashboard import blueprint_context
+        horror_bp = blueprint_context(job)
+
     return render_template('job_detail.html',
                            job=job,
+                           horror_bp=horror_bp,
                            script_data=script_data,
                            meta_data=meta_data,
                            log_lines=log_lines,

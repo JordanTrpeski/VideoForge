@@ -56,6 +56,31 @@ _FAKE_PY = textwrap.dedent(r'''
     elif mode == "nostruct":
         env = {"type": "result", "subtype": "success", "is_error": False, "result": "hi",
                "session_id": "s-ns"}
+    elif "beats" in schema["properties"]:
+        # Blueprint (Prompt 2). FAKE_BP_BUDGET = word_budget per beat (10 beats).
+        per = int(os.environ.get("FAKE_BP_BUDGET", "150"))
+        opening = " ".join(["The"] + ["dryer"] * 84) + "."
+        bp = {
+            "title_options": ["The Dryer That Counts Back", "Unit Six Runs Past Close", "Nobody Empties Unit Six"],
+            "thumbnail_text_options": ["IT KEPT RUNNING", "DON'T OPEN SIX", "PAST CLOSING"],
+            "promise": "A night attendant learns why one dryer never stops.",
+            "narrator": {"name": "Dale", "age": 41, "job": "night attendant",
+                         "voice_notes": ["counts things out loud", "understates fear"]},
+            "threat_bible": {"what_it_is": "Something in unit six.", "rules_or_behaviour": ["Runs past cutoff"],
+                             "never_explained": ["Who loaded it"]},
+            "reveal_schedule": [{"beat_index": 2, "what_is_revealed": "It runs unplugged"},
+                                {"beat_index": 7, "what_is_revealed": "It is counting down"}],
+            "planted_details": [{"detail": "a red sock", "planted_at_beat": 1, "pays_off_at_beat": 9},
+                                {"detail": "the coin jar", "planted_at_beat": 3, "pays_off_at_beat": 10}],
+            "opening_text": opening,
+            "beats": [{"index": i + 1, "label": f"Beat {i + 1}", "start_second": i * 60, "purpose": "p",
+                       "summary": f"Summary of beat {i + 1}.", "tension": min(10, i + 1), "word_budget": per}
+                      for i in range(10)],
+            "ending": {"type": "bleak", "what_happens": "It stops.", "final_line": "It stopped at zero."},
+            "content_flags": [],
+        }
+        env = {"type": "result", "subtype": "success", "is_error": False, "result": "",
+               "structured_output": bp, "total_cost_usd": 0.5, "duration_ms": 9000, "session_id": "s-bp"}
     else:
         n = schema["properties"]["ideas"]["minItems"]
         endings = schema["properties"]["ideas"]["items"]["properties"]["ending_type"]["enum"]
@@ -83,7 +108,7 @@ _FAKE_PY = textwrap.dedent(r'''
             ideas.append({
                 "working_title": f"Title {i} {t[0]}", "logline": t[1],
                 "narrator": f"Narrator {i}", "first_wrong_thing": t[1],
-                "why_they_cannot_leave": "storm", "mechanism": t[1][:60], "threat_logic": t[1],
+                "why_they_cannot_leave": "storm", "core_threat": t[1][:60], "threat_logic": t[1],
                 "escalation": ["a", "b", "c"], "ending_type": endings[i % len(endings)],
                 "ending_sketch": t[1], "opening_line": "It began quietly.",
                 "why_fresh": "fresh", "rank": n - i})
@@ -99,10 +124,26 @@ os.environ['PATH'] = str(_FAKE_DIR) + os.pathsep + os.environ['PATH']
 os.environ['FAKE_DUMP_DIR'] = str(_DUMP_DIR)
 
 # 3. Local modules (after env setup)
-from database import init_db  # noqa: E402
-from modules import idea_engine  # noqa: E402
+from database import create_job, get_all_jobs, get_job, init_db  # noqa: E402
+from modules import blueprint_engine, idea_engine  # noqa: E402
 from utils import claude_headless  # noqa: E402
 from utils.config_loader import load_channel_config  # noqa: E402
+import ideas_dashboard  # noqa: E402
+
+_SCRIPTS_DIR = Path(_TMP) / 'scripts'
+
+
+def _test_config(slug: str) -> dict:
+    """Real channel config, but blueprints are written to the temp dir."""
+    cfg = load_channel_config(slug)
+    if 'blueprint' in cfg:
+        cfg['blueprint']['output_dir'] = str(_SCRIPTS_DIR)
+    return cfg
+
+
+# Keep test blueprints out of the real output/scripts.
+blueprint_engine.load_channel_config = _test_config
+ideas_dashboard.load_channel_config = _test_config
 
 
 def _prompt() -> str:
@@ -148,11 +189,11 @@ class IdeaEngineTests(unittest.TestCase):
         self.assertEqual(argv[argv.index('--tools') + 1], '')
         schema = json.loads(argv[argv.index('--json-schema') + 1])
         item = schema['properties']['ideas']['items']['properties']
-        self.assertIn('mechanism', item)
+        self.assertIn('core_threat', item)
+        self.assertNotIn('mechanism', item)
+        self.assertNotIn('pattern', item['core_threat'])
         self.assertNotIn('self_score', item)
         self.assertEqual(item['rank']['maximum'], self.config['ideation']['ideas_per_run'])
-        # '->' in the schema must survive the trip through a .cmd shim unchanged.
-        self.assertEqual(item['mechanism']['pattern'], '->')
 
     def test_schema_arg_has_no_cmd_metacharacters(self) -> None:
         """The --json-schema argument contains no cmd.exe metacharacters but round-trips exactly."""
@@ -201,7 +242,7 @@ class IdeaEngineTests(unittest.TestCase):
         self.assertTrue(any('Ending types used more than once' in w for w in warnings))
         twelve = 'signing proof of service with wrong name -> you become the served man'
         self.assertEqual(idea_engine.count_words(twelve), 12)
-        good = [{'rank': 1, 'ending_type': 'a', 'mechanism': twelve}, {'rank': 2, 'ending_type': 'b'}]
+        good = [{'rank': 1, 'ending_type': 'a', 'core_threat': twelve}, {'rank': 2, 'ending_type': 'b'}]
         self.assertEqual(idea_engine.check_batch(good), [])
 
     def test_pick_one_per_batch_and_discarded_feed_history(self) -> None:
@@ -354,10 +395,204 @@ class IdeasDashboardTests(unittest.TestCase):
         self.assertEqual(st['error_type'], 'usage_limit')
         self.assertIn('Subscription limit hit', st['message'])
 
+    def tearDown(self) -> None:
+        """Let blueprint threads started by picks finish."""
+        _wait_blueprints()
+
     def test_bad_override_rejected(self) -> None:
         """An override that is not a configured option is refused with 400."""
         r = self.client.post('/api/ideas/generate', json={'channel': 'horror', 'tone': 'made up'})
         self.assertEqual(r.status_code, 400)
+
+
+
+def _wait_blueprints(timeout: float = 60) -> None:
+    """Wait until no blueprint thread is running in the dashboard."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        with ideas_dashboard._bp_lock:
+            busy = any(st.get('status') == 'running' for st in ideas_dashboard._bp_states.values())
+        if not busy:
+            return
+        time.sleep(0.2)
+    raise AssertionError('blueprint threads did not finish')
+
+
+def _fresh_batch(rng_seed: int) -> list[dict]:
+    """Generate a batch with per-call variation and return its kept premises."""
+    os.environ['FAKE_VARY'] = '1'
+    res = idea_engine.generate_ideas('horror', _test_config('horror'), rng=random.Random(rng_seed))
+    assert res['success'], res
+    return [i for i in res['ideas'] if i['status'] == 'pitched']
+
+
+class BlueprintTests(unittest.TestCase):
+    """Pick → job, Prompt 2 blueprint, versions, approval, and scheduler isolation."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Schema, channel and Flask client."""
+        init_db()
+        idea_engine.ensure_premises_table()
+        idea_engine.register_channel('horror', load_channel_config('horror'))
+        import app as app_module
+        cls.client = app_module.app.test_client()
+
+    def setUp(self) -> None:
+        """Reset fake mode."""
+        os.environ.update(FAKE_MODE='ok', FAKE_SLEEP='0', FAKE_VARY='0', FAKE_BP_BUDGET='150')
+
+    def tearDown(self) -> None:
+        """Let background blueprint threads finish before the next test changes the fake."""
+        _wait_blueprints()
+
+    def test_pick_creates_job_and_repick_archives(self) -> None:
+        """Pick creates a premise_picked horror job; re-picking archives it and makes a new one."""
+        kept = _fresh_batch(11)
+        a, b = kept[0]['id'], kept[1]['id']
+        res = idea_engine.pick_premise(a)
+        job = get_job(res['job_id'])
+        self.assertEqual((job['status'], job['mode'], job['bucket'], job['channel_id'], job['topic']),
+                         ('premise_picked', 'horror', 'horror', 'horror', kept[0]['working_title']))
+        self.assertEqual(idea_engine.get_premise(a)['job_id'], res['job_id'])
+        self.assertNotIn(res['job_id'], [j['id'] for j in get_all_jobs(status_filter='queued')])
+
+        res2 = idea_engine.pick_premise(b, replace=True)
+        self.assertEqual(res2['archived_job_id'], res['job_id'])
+        self.assertEqual(get_job(res['job_id'])['status'], 'archived')
+        self.assertEqual(get_job(res2['job_id'])['status'], 'premise_picked')
+        self.assertNotEqual(res['job_id'], res2['job_id'])
+
+        idea_engine.set_premise_status(b, 'discarded')
+        self.assertEqual(get_job(res2['job_id'])['status'], 'archived', 'discarding a pick archives its job')
+
+    def test_word_budget_validation(self) -> None:
+        """Budgets within ±5% pass; outside produce a warning."""
+        cfg = _test_config('horror')
+        target = blueprint_engine.word_target(cfg)
+        self.assertEqual(target, 1500)
+        beats = [{'index': i + 1, 'start_second': i * 60, 'word_budget': 150} for i in range(10)]
+        bp = {'beats': beats, 'title_options': [], 'thumbnail_text_options': [],
+              'opening_text': ' '.join(['word'] * 90), 'planted_details': [], 'reveal_schedule': []}
+        warnings, stats = blueprint_engine.validate_blueprint(bp, cfg)
+        self.assertTrue(stats['budget_ok'])
+        self.assertEqual(warnings, [])
+        for b in beats:
+            b['word_budget'] = 170          # 1,700 = +13.3%
+        warnings, stats = blueprint_engine.validate_blueprint(bp, cfg)
+        self.assertFalse(stats['budget_ok'])
+        self.assertTrue(any('Word budgets sum to 1,700' in w for w in warnings), warnings)
+        bp['title_options'] = ['SHOCKING thing at the laundromat', 'THE DRYER NEVER STOPS']
+        bp['planted_details'] = [{'detail': 'x', 'planted_at_beat': 5, 'pays_off_at_beat': 2}]
+        warnings, _ = blueprint_engine.validate_blueprint(bp, cfg)
+        self.assertTrue(any('clickbait' in w for w in warnings))
+        self.assertTrue(any('ALL CAPS' in w for w in warnings))
+        self.assertTrue(any('not after it is planted' in w for w in warnings))
+
+    def test_run_regenerate_keeps_versions_and_approve(self) -> None:
+        """Blueprint v1 → regenerate with notes → v1 kept as _v1.json, current is v2; approve saves picks."""
+        kept = _fresh_batch(12)
+        job_id = idea_engine.pick_premise(kept[0]['id'])['job_id']
+        r1 = blueprint_engine.run_blueprint(job_id)
+        self.assertTrue(r1['success'], r1)
+        self.assertEqual((r1['version'], get_job(job_id)['status']), (1, 'blueprint_review'))
+        prompt = _prompt()
+        self.assertIn(kept[0]['working_title'], prompt)
+        self.assertIn('1,500 words', prompt)
+        self.assertNotIn("OWNER'S NOTES", prompt)
+        for key in blueprint_engine.PLACEHOLDERS:
+            self.assertNotIn('{' + key + '}', prompt)
+
+        os.environ['FAKE_BP_BUDGET'] = '200'          # 2,000 words → off target
+        r2 = blueprint_engine.run_blueprint(job_id, owner_notes='Make the narrator older.')
+        self.assertEqual(r2['version'], 2)
+        self.assertIn("OWNER'S NOTES", _prompt())
+        self.assertIn('Make the narrator older.', _prompt())
+        self.assertTrue((_SCRIPTS_DIR / f'{job_id}_blueprint_v1.json').exists())
+        self.assertEqual(json.loads((_SCRIPTS_DIR / f'{job_id}_blueprint_v1.json').read_text('utf-8'))['version'], 1)
+        current = blueprint_engine.load_blueprint(job_id, str(_SCRIPTS_DIR))
+        self.assertEqual(current['version'], 2)
+        self.assertFalse(current['stats']['budget_ok'])
+        self.assertTrue(current['warnings'])
+
+        page = self.client.get(f'/jobs/{job_id}').get_data(as_text=True)
+        self.assertIn('A night attendant learns why one dryer never stops.', page)
+        self.assertIn('2,000 / 1,500 words', page)
+        self.assertIn('Word budgets sum to 2,000', page)
+        self.assertIn(f'{job_id}_blueprint_v1.json', page)
+        self.assertNotIn('External model escalation', page)
+
+        r = self.client.post(f'/api/blueprint/{job_id}/approve',
+                             json={'title_index': 1, 'thumbnail_index': 2, 'opening_text': 'Edited opening.'})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(get_job(job_id)['status'], 'blueprint_approved')
+        approved = blueprint_engine.load_blueprint(job_id, str(_SCRIPTS_DIR))['approved']
+        self.assertEqual((approved['title'], approved['thumbnail_text'], approved['opening_text'], approved['opening_edited']),
+                         ('Unit Six Runs Past Close', 'PAST CLOSING', 'Edited opening.', True))
+
+    def test_pick_via_api_starts_blueprint_in_background(self) -> None:
+        """Pick endpoint returns at once with the job page; the blueprint finishes in the background."""
+        kept = _fresh_batch(13)
+        os.environ['FAKE_SLEEP'] = '2'
+        t0 = time.time()
+        r = self.client.post(f"/api/ideas/{kept[0]['id']}/pick", json={})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertLess(time.time() - t0, 1.5)
+        data = r.get_json()
+        self.assertTrue(data['blueprint_started'])
+        self.assertEqual(data['redirect'], f"/jobs/{data['job_id']}")
+        st = self.client.get(f"/api/blueprint/{data['job_id']}/status").get_json()
+        self.assertEqual(st['status'], 'running')
+        self.assertIn('Writing the blueprint', self.client.get(data['redirect']).get_data(as_text=True))
+        _wait_blueprints()
+        self.assertEqual(self.client.get(f"/api/blueprint/{data['job_id']}/status").get_json()['status'], 'done')
+        self.assertEqual(get_job(data['job_id'])['status'], 'blueprint_review')
+
+    def test_blueprint_usage_limit(self) -> None:
+        """A usage-limit blueprint run shows the subscription message and the job is not 'failed'."""
+        kept = _fresh_batch(14)
+        job_id = idea_engine.pick_premise(kept[0]['id'])['job_id']
+        os.environ['FAKE_MODE'] = 'limit'
+        self.assertEqual(self.client.post(f'/api/blueprint/{job_id}/regenerate', json={}).status_code, 202)
+        _wait_blueprints()
+        st = self.client.get(f'/api/blueprint/{job_id}/status').get_json()
+        self.assertEqual((st['status'], st['error_type']), ('failed', 'usage_limit'))
+        self.assertIn('Subscription limit hit', st['message'])
+        job = get_job(job_id)
+        self.assertEqual(job['status'], 'premise_picked')
+        self.assertEqual(job['error_module'], 'blueprint_engine')
+        self.assertIn('Subscription limit hit', self.client.get(f'/jobs/{job_id}').get_data(as_text=True))
+
+    def test_batch_runner_and_scheduler_ignore_horror_statuses(self) -> None:
+        """run_batch only runs 'queued' jobs; scheduled uploads only take 'scheduled_upload'."""
+        import scheduler
+        from database import get_next_job_id, get_scheduled_upload_jobs
+        horror_ids = []
+        for status in idea_engine.HORROR_EARLY_JOB_STATUSES:
+            jid = get_next_job_id()
+            create_job(jid, f'horror {status}', bucket='horror', mode='horror',
+                       channel_id='horror', status=status)
+            horror_ids.append(jid)
+        control = get_next_job_id()
+        create_job(control, 'engineering control job', channel_id='engineering_brief')
+
+        ran = []
+        original = scheduler.run_pipeline_sync
+        scheduler.run_pipeline_sync = lambda job_id, config: ran.append(job_id) or True
+        try:
+            scheduler.run_batch(count=100)
+            scheduler.run_batch(count=100, channel_id='horror')
+        finally:
+            scheduler.run_pipeline_sync = original
+        self.assertIn(control, ran, 'control: queued jobs are picked up')
+        for jid in horror_ids:
+            self.assertNotIn(jid, ran)
+        self.assertFalse(set(horror_ids) & {j['id'] for j in get_scheduled_upload_jobs()})
+
+        listing = self.client.get('/jobs').get_data(as_text=True)
+        for status, colour in (('premise_picked', 'purple'), ('blueprinting', 'blue'),
+                               ('blueprint_review', 'amber'), ('blueprint_approved', 'green')):
+            self.assertIn(f'<span class="badge badge-{colour}">{status}</span>', listing)
 
 
 if __name__ == '__main__':

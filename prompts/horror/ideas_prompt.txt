@@ -11,12 +11,12 @@ POV device:  {pov_device}
 
 The frame is fixed. Vary everything else: who the narrator is, what goes wrong first, why they stay, how the threat works, and how it ends.
 {owner_seed}
-== MECHANISMS — EVERY IDEA DIFFERENT ==
-The locked threat type is shared by the whole batch, so it is NOT the mechanism. The mechanism is what is specific to one idea: the concrete TRIGGER that sets the threat off and the concrete EFFECT it has on the world. Write it as "trigger -> effect", 6 to 12 words in total, e.g. "answering the radio after midnight -> your voice is replaced on every recording".
+== CORE THREATS — EVERY IDEA DIFFERENT ==
+The locked threat type is shared by the whole batch. The core threat is what is specific to one idea: what threatens the narrator and how it acts on them. Describe it in the core_threat field in at most 12 words, in plain words, e.g. "a night caller who knows which light you just switched on".
 
-Two mechanisms overlap if they share the same kind of trigger OR the same kind of effect, even when the objects are different. "A counter drifts toward a missing man's weight" and "a tally drifts toward a hidden quota" overlap: both are a number drifting toward a target. "Hearing a phrase makes you repeat it" and "reading a sign makes you say it" overlap: both are words copied into your speech. Different wording for the same idea does not count as different.
+Rule-based threats are welcome but not required. A plain human threat (a stalker, a coworker, a con) or a natural one (cold, water, an animal, a failing structure) is fine whenever it fits the threat type. Do not invent rules just to have them.
 
-Before answering, compare every pair of mechanisms in your batch. If any pair overlaps, replace one of the two ideas, then check again. Count the words in each mechanism; cut any over 12.
+No two ideas in the batch may share the same core threat or the same kind of effect, even with different objects or wording. "A counter drifts toward a missing man's weight" and "a tally drifts toward a hidden quota" are the same effect: a number drifting toward a target. "You slowly become the man you replaced" and "everyone starts calling you by his name" are the same effect: losing your identity to someone else. Before answering, compare every pair; if any pair overlaps, replace one of the two ideas and check again.
 
 == NARRATORS ==
 Suggested narrator roles for this batch: {narrator_suggestions}
@@ -41,7 +41,7 @@ Every premise's ending_type must be copied exactly from that list. No two premis
 - Do not use any of these clichés, phrases or borrowed properties: {banned_cliches}
 
 == ALREADY PITCHED — DO NOT ECHO ==
-These premises have already been pitched on this channel. Do not reuse their core twist, threat mechanism or ending. A new premise that merely re-skins one of these counts as a failure.
+These premises have already been pitched on this channel. Do not reuse their core twist, core threat or ending. A new premise that merely re-skins one of these counts as a failure.
 {previous_premises}
 
 == OUTPUT ==
@@ -51,8 +51,8 @@ Return exactly {ideas_per_run} ideas in the structured format. For each:
 - narrator: role (and name if given), e.g. "Dana, overnight elevator technician"
 - first_wrong_thing: the specific first detail that is off
 - why_they_cannot_leave: the concrete reason they stay
-- mechanism: "trigger -> effect", 6 to 12 words; no two ideas may share a kind of trigger or a kind of effect
-- threat_logic: the rules the threat follows, in 1–3 sentences
+- core_threat: what threatens the narrator and how it acts, at most 12 words; no two ideas may share a core threat or a kind of effect
+- threat_logic: how the threat behaves — its rules if it has any, otherwise its motive and limits — in 1–3 sentences
 - escalation: exactly 3 beats
 - ending_type: copied exactly from the allowed list, different for every idea
 - ending_sketch: how it ends, in 1–3 sentences

@@ -6,7 +6,7 @@ Stage 1 / Prompt 1 — horror premise ideation via Claude Code headless (`claude
 Randomness comes from code: roll_frame() locks a setting, threat type, era, tone
 and POV device (avoiding recently used settings/threats, unless the owner
 overrides them) plus narrator suggestions. Claude pitches N premises inside that
-frame, each with a distinct mechanism, a distinct ending type and a unique rank.
+frame, each with a distinct core threat, a distinct ending type and a unique rank.
 Every idea is stored in the `premises` table; ideas too similar (local Jaccard
 check, no Claude call) to past premises or to earlier ideas in the same batch
 are marked `rejected_similar`.
@@ -18,10 +18,14 @@ Logs:   logs/idea_engine.log
 
 Statuses: pitched → picked | discarded ; rejected_similar (set by the filter)
 
+Picking a premise creates a horror job (status premise_picked) and stores its id
+in premises.job_id. Re-picking another idea in the same batch, unpicking or
+discarding a picked idea archives that job.
+
 CLI:
     python -m modules.idea_engine generate --channel horror [--seed "..."] [--setting "..."]
     python -m modules.idea_engine list --channel horror [--all]
-    python -m modules.idea_engine pick --id N [--replace]
+    python -m modules.idea_engine pick --id N [--replace]   (also creates the job)
     python -m modules.idea_engine discard --id N
 """
 
@@ -45,7 +49,8 @@ load_dotenv()
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 # 3. Local modules
-from database import create_channel, get_channel, get_connection
+from database import (create_channel, create_job, get_channel, get_connection,
+                      get_job, get_next_job_id, update_job_status)
 from utils.claude_headless import run_prompt
 from utils.config_loader import load_channel_config
 from utils.logger import setup_logger
@@ -68,8 +73,15 @@ ALL_STATUSES = (STATUS_PITCHED, STATUS_PICKED, STATUS_DISCARDED, STATUS_REJECTED
 
 OWNER_SEED_MAX_CHARS = 600
 
-# Fields whose words feed the similarity check.
-SIMILARITY_FIELDS = ('logline', 'mechanism', 'first_wrong_thing', 'threat_logic', 'ending_sketch')
+# Horror job statuses before the script stage. Only jobs still in one of these
+# are archived when their premise is unpicked; none of them is 'queued', so the
+# batch runner never takes them.
+JOB_STATUS_PICKED = 'premise_picked'
+HORROR_EARLY_JOB_STATUSES = ('premise_picked', 'blueprinting', 'blueprint_review', 'blueprint_approved')
+
+# Fields whose words feed the similarity check ('mechanism' = old rows before core_threat).
+SIMILARITY_FIELDS = ('logline', 'core_threat', 'mechanism', 'first_wrong_thing',
+                     'threat_logic', 'ending_sketch')
 
 STOPWORDS = frozenset("""
 a about above after again against all also am an and any are aren't as at be because been before
@@ -277,7 +289,57 @@ def expand_premise(row: dict) -> dict:
     out = {**idea, **{k: v for k, v in row.items() if k not in ('idea_json', 'frame_json')}}
     out['frame'] = frame
     out['escalation'] = idea.get('escalation') or []
+    # Rows from before the rename stored the same thing as 'mechanism'.
+    out['core_threat'] = idea.get('core_threat') or idea.get('mechanism')
     return out
+
+
+def _create_job_for_premise(row: dict) -> str:
+    """
+    Create the horror job for a picked premise and link it on the premise row.
+
+    The job is inserted directly as 'premise_picked' (never 'queued'), so the
+    batch runner cannot take it.
+
+    Args:
+        row: premises row dict.
+
+    Returns:
+        str: New job id.
+    """
+    job_id = get_next_job_id()
+    create_job(job_id, topic=row['working_title'], bucket='horror', mode='horror',
+               source='premise', channel_id=row['channel_id'], status=JOB_STATUS_PICKED)
+    conn = get_connection()
+    try:
+        conn.execute("UPDATE premises SET job_id = ? WHERE id = ?", (job_id, row['id']))
+        conn.commit()
+    finally:
+        conn.close()
+    logger.info(f"[JOB {job_id}] Created from premise {row['id']}: {row['working_title']}")
+    return job_id
+
+
+def _archive_premise_job(row: dict, reason: str) -> Optional[str]:
+    """
+    Archive the job linked to a premise, if it has not moved past the blueprint stage.
+
+    Args:
+        row: premises row dict.
+        reason: Why it is archived (stored as the job's error_message for history).
+
+    Returns:
+        str | None: The archived job id, or None.
+    """
+    job_id = row.get('job_id')
+    if not job_id:
+        return None
+    job = get_job(job_id)
+    if not job or job.get('status') not in HORROR_EARLY_JOB_STATUSES:
+        return None
+    update_job_status(job_id, 'archived', error_module='idea_engine', error_message=reason)
+    logger.info(f"[JOB {job_id}] Archived — {reason}")
+    return job_id
 
 
 def insert_premise(channel_id: str, run_id: str, frame: dict, idea: dict,
@@ -336,22 +398,27 @@ def set_premise_status(premise_id: int, status: str) -> dict:
         conn.commit()
     finally:
         conn.close()
-    logger.info(f"Premise {premise_id} {row['status']} → {status}: {row['working_title']}")
+    logger.info(f"Premise {premise_id} {row['status']} -> {status}: {row['working_title']}")
+    archived = None
+    if row['status'] == STATUS_PICKED and status != STATUS_PICKED:
+        archived = _archive_premise_job(row, f"premise {premise_id} set to {status}")
     row['status'] = status
-    return {'success': True, 'premise': row}
+    return {'success': True, 'premise': row, 'archived_job_id': archived}
 
 
-def pick_premise(premise_id: int, replace: bool = False) -> dict:
+def pick_premise(premise_id: int, replace: bool = False, make_job: bool = True) -> dict:
     """
-    Mark a premise as picked. Only one premise per batch may be picked.
+    Mark a premise as picked and create its job. Only one premise per batch may be picked.
 
     Args:
         premise_id: premises.id
         replace: If another premise in the same batch is picked, unpick it
-                 (back to 'pitched'). If False, refuse instead.
+                 (back to 'pitched') and archive its job. If False, refuse instead.
+        make_job: Create a horror job (status premise_picked) for the pick.
 
     Returns:
-        dict: {"success": True, "premise": row, "unpicked_id": int|None} or
+        dict: {"success": True, "premise": row, "job_id": str|None,
+               "unpicked_id": int|None, "archived_job_id": str|None} or
               {"success": False, "error", "error_type": "already_picked"|"not_found",
                "picked_id", "picked_title"}
     """
@@ -377,11 +444,25 @@ def pick_premise(premise_id: int, replace: bool = False) -> dict:
         conn.commit()
     finally:
         conn.close()
+    archived = None
+    for o in others:
+        archived = _archive_premise_job(o, f"replaced by premise {premise_id}") or archived
     if row['status'] == STATUS_REJECTED:
         logger.warning(f"Premise {premise_id} was rejected_similar (score {row['similarity_score']}) — picked anyway")
     logger.info(f"Premise {premise_id} picked: {row['working_title']}")
     row['status'] = STATUS_PICKED
-    return {'success': True, 'premise': row, 'unpicked_id': others[0]['id'] if others else None}
+
+    # Reuse a still-live job if this premise was picked before; otherwise create one.
+    job_id = None
+    if make_job:
+        existing = get_job(row['job_id']) if row.get('job_id') else None
+        if existing and existing.get('status') in HORROR_EARLY_JOB_STATUSES:
+            job_id = row['job_id']
+        else:
+            job_id = _create_job_for_premise(row)
+        row['job_id'] = job_id
+    return {'success': True, 'premise': row, 'job_id': job_id,
+            'unpicked_id': others[0]['id'] if others else None, 'archived_job_id': archived}
 
 
 # ─── Frame rolling ─────────────────────────────────────────────────────────────
@@ -599,8 +680,8 @@ def check_batch(ideas: list[dict]) -> list[str]:
             warnings.append(f"Idea {n} logline is over 40 words")
         if count_words(idea.get('opening_line', '')) > 20:
             warnings.append(f"Idea {n} opening_line is over 20 words")
-        if count_words(idea.get('mechanism', '')) > 12:
-            warnings.append(f"Idea {n} mechanism is over 12 words")
+        if count_words(idea.get('core_threat', '')) > 12:
+            warnings.append(f"Idea {n} core_threat is over 12 words")
     return warnings
 
 
@@ -845,7 +926,7 @@ def _print_generate(res: dict) -> None:
         print(f"\n#{i['id']}  [rank {i.get('rank')}]  {i.get('working_title')}{flag}")
         print(f"   Narrator:  {i.get('narrator')}")
         print(f"   Logline:   {i.get('logline')}")
-        print(f"   Mechanism: {i.get('mechanism')}")
+        print(f"   Threat:    {i.get('core_threat') or i.get('mechanism')}")
         print(f"   Wrong:     {i.get('first_wrong_thing')}")
         print(f"   Stuck:     {i.get('why_they_cannot_leave')}")
         print(f"   Logic:     {i.get('threat_logic')}")
@@ -916,7 +997,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             hint = ' (use --replace to swap)' if res.get('error_type') == 'already_picked' else ''
             print(res['error'] + hint)
             return 1
-        print(f"Picked #{args.id}: {res['premise']['working_title']}")
+        print(f"Picked #{args.id}: {res['premise']['working_title']} — job {res['job_id']}")
         return 0
 
     if args.cmd == 'discard':

@@ -1,16 +1,21 @@
 """
 ideas_dashboard.py
 ==================
-Flask Blueprint for the /ideas page: generate horror premises in a background
-thread, review the latest batch, pick / discard ideas, browse history.
+Flask Blueprint for the horror stage-1 dashboard: the /ideas page (generate
+premises in a background thread, review the batch, pick / discard, history) and
+the blueprint review on horror job pages (Prompt 2, run in the background).
 
 Endpoints:
     GET  /ideas                       — page (latest batch + history, ?status= filter)
     POST /api/ideas/generate          — start a background run, returns immediately
     GET  /api/ideas/status            — running / done / failed (+ error_type, message)
-    POST /api/ideas/<id>/pick         — pick (JSON {replace: bool}); one pick per batch
+    POST /api/ideas/<id>/pick         — pick (JSON {replace: bool}); one pick per batch.
+                                        Creates the job and starts its blueprint.
     POST /api/ideas/<id>/discard      — mark discarded
     POST /api/ideas/<id>/restore      — back to pitched
+    GET  /api/blueprint/<job>/status  — blueprint run state for a job
+    POST /api/blueprint/<job>/regenerate — run Prompt 2 again (JSON {notes})
+    POST /api/blueprint/<job>/approve — save title/thumbnail picks + opening, approve
 
 Input:  Browser requests
 Output: HTML page + JSON responses
@@ -28,8 +33,8 @@ from typing import Optional
 from flask import Blueprint, jsonify, render_template, request, session
 
 # 3. Local modules
-from database import get_channels
-from modules import idea_engine
+from database import get_channels, get_job
+from modules import blueprint_engine, idea_engine
 from utils.config_loader import load_channel_config
 from utils.logger import setup_logger
 
@@ -267,11 +272,24 @@ def api_ideas_status():
 
 @ideas_bp.route('/api/ideas/<int:premise_id>/pick', methods=['POST'])
 def api_ideas_pick(premise_id: int):
-    """Pick a premise. With {replace: true} the batch's current pick is unpicked."""
+    """
+    Pick a premise: create its job, start the blueprint in the background and
+    return the job page to go to. With {replace: true} the batch's current pick
+    is unpicked and its job archived.
+    """
     body = request.get_json(silent=True) or {}
     res = idea_engine.pick_premise(premise_id, replace=bool(body.get('replace')))
-    code = 200 if res['success'] else (409 if res.get('error_type') == 'already_picked' else 404)
-    return jsonify({k: v for k, v in res.items() if k != 'premise'}), code
+    if not res['success']:
+        code = 409 if res.get('error_type') == 'already_picked' else 404
+        return jsonify({k: v for k, v in res.items() if k != 'premise'}), code
+    job_id = res['job_id']
+    job = get_job(job_id) or {}
+    started = False
+    if job.get('status') == idea_engine.JOB_STATUS_PICKED:
+        started = start_blueprint(job_id)
+    return jsonify({'success': True, 'job_id': job_id, 'blueprint_started': started,
+                    'unpicked_id': res.get('unpicked_id'), 'archived_job_id': res.get('archived_job_id'),
+                    'redirect': f'/jobs/{job_id}'}), 200
 
 
 @ideas_bp.route('/api/ideas/<int:premise_id>/discard', methods=['POST'])
@@ -286,3 +304,166 @@ def api_ideas_restore(premise_id: int):
     """Put a discarded or picked premise back to pitched."""
     res = idea_engine.set_premise_status(premise_id, idea_engine.STATUS_PITCHED)
     return jsonify({k: v for k, v in res.items() if k != 'premise'}), (200 if res['success'] else 404)
+
+
+# ---------------------------------------------------------------------------
+# Blueprint (Prompt 2) — background runs per job
+# ---------------------------------------------------------------------------
+
+_bp_lock = threading.Lock()
+_bp_states: dict = {}   # job_id -> {status, started_at, finished_at, error, error_type, message, version}
+
+
+def get_blueprint_state(job_id: str) -> dict:
+    """
+    Blueprint run state for a job, with elapsed seconds.
+
+    A job left in 'blueprinting' with no thread running here (for example after a
+    dashboard restart) is reported as 'interrupted' so it can be regenerated.
+
+    Args:
+        job_id: Job id.
+
+    Returns:
+        dict: {status: idle|running|done|failed|interrupted, elapsed, error_type, message, ...}
+    """
+    with _bp_lock:
+        st = dict(_bp_states.get(job_id) or {'status': 'idle', 'started_at': None, 'finished_at': None,
+                                             'error': None, 'error_type': None, 'message': None})
+    if st['status'] != 'running':
+        job = get_job(job_id) or {}
+        if job.get('status') == blueprint_engine.STATUS_BLUEPRINTING:
+            st['status'] = 'interrupted'
+            st['message'] = 'The blueprint run was interrupted (the dashboard restarted). Regenerate to try again.'
+    if st.get('started_at'):
+        st['elapsed'] = round((st.get('finished_at') or time.time()) - st['started_at'], 1)
+    else:
+        st['elapsed'] = 0
+    return st
+
+
+def _run_blueprint_thread(job_id: str, notes: str) -> None:
+    """
+    Background worker for blueprint_engine.run_blueprint.
+
+    Args:
+        job_id: Job id.
+        notes: Owner notes ('' for the first run).
+
+    Returns:
+        None
+    """
+    try:
+        res = blueprint_engine.run_blueprint(job_id, owner_notes=notes)
+    except Exception as e:
+        logger.error(f"[JOB {job_id}] Blueprint thread crashed: {e}", exc_info=True)
+        res = {'success': False, 'error_type': 'crash', 'error': str(e)}
+    timeout = 600
+    try:
+        job = get_job(job_id) or {}
+        timeout = int(load_channel_config(job.get('channel_id') or 'horror')
+                      .get('headless', {}).get('timeout_seconds', 600))
+    except Exception:
+        pass
+    with _bp_lock:
+        st = _bp_states[job_id]
+        st['finished_at'] = time.time()
+        if res.get('success'):
+            st.update(status='done', version=res.get('version'), message=None)
+        else:
+            st.update(status='failed', error=res.get('error'), error_type=res.get('error_type'),
+                      message=error_message(res.get('error_type'), res.get('error'), timeout))
+    logger.info(f"[JOB {job_id}] Blueprint thread finished: "
+                f"{'done' if res.get('success') else 'failed (' + str(res.get('error_type')) + ')'}")
+
+
+def start_blueprint(job_id: str, notes: str = '') -> bool:
+    """
+    Start a blueprint run for a job in the background unless one is already running.
+
+    Args:
+        job_id: Job id.
+        notes: Owner notes for a regeneration.
+
+    Returns:
+        bool: True if a run was started.
+    """
+    with _bp_lock:
+        if (_bp_states.get(job_id) or {}).get('status') == 'running':
+            return False
+        _bp_states[job_id] = {'status': 'running', 'started_at': time.time(), 'finished_at': None,
+                              'error': None, 'error_type': None, 'message': None, 'version': None}
+    logger.info(f"[JOB {job_id}] Blueprint run started from dashboard — notes: {'yes' if notes else 'no'}")
+    threading.Thread(target=_run_blueprint_thread, args=(job_id, notes), daemon=True).start()
+    return True
+
+
+def blueprint_context(job: dict) -> dict:
+    """
+    Everything the job page needs to render the horror blueprint section.
+
+    Args:
+        job: Job row.
+
+    Returns:
+        dict: wrapper, bp, stats, warnings, versions, premise, state, approved, config limits.
+    """
+    config = load_channel_config(job.get('channel_id') or 'horror')
+    out_dir = config.get('blueprint', {}).get('output_dir', 'output/scripts')
+    wrapper = blueprint_engine.load_blueprint(job['id'], out_dir)
+    bp = (wrapper or {}).get('blueprint') or {}
+    beats = bp.get('beats') or []
+    marks: dict = {}
+    for r in bp.get('reveal_schedule') or []:
+        marks.setdefault(r.get('beat_index'), []).append(('reveal', r.get('what_is_revealed')))
+    for n, d in enumerate(bp.get('planted_details') or [], 1):
+        marks.setdefault(d.get('planted_at_beat'), []).append(('plant', f"#{n} {d.get('detail')}"))
+        marks.setdefault(d.get('pays_off_at_beat'), []).append(('payoff', f"#{n} {d.get('detail')}"))
+    return {
+        'wrapper': wrapper,
+        'bp': bp,
+        'beats': beats,
+        'beat_marks': marks,
+        'stats': (wrapper or {}).get('stats') or {},
+        'warnings': (wrapper or {}).get('warnings') or [],
+        'approved': (wrapper or {}).get('approved'),
+        'versions': [p.name for p in blueprint_engine.list_versions(job['id'], out_dir)],
+        'premise': blueprint_engine.get_premise_for_job(job['id']),
+        'state': get_blueprint_state(job['id']),
+        'length_seconds': int(config['channel']['target_length_seconds']),
+        'word_target': blueprint_engine.word_target(config),
+    }
+
+
+@ideas_bp.route('/api/blueprint/<job_id>/status')
+def api_blueprint_status(job_id: str):
+    """Return the blueprint run state for a job."""
+    return jsonify(get_blueprint_state(job_id))
+
+
+@ideas_bp.route('/api/blueprint/<job_id>/regenerate', methods=['POST'])
+def api_blueprint_regenerate(job_id: str):
+    """Run Prompt 2 again for a job with optional owner notes. 409 if one is running."""
+    job = get_job(job_id)
+    if not job or job.get('mode') != 'horror':
+        return jsonify({'success': False, 'error': f'Job {job_id} is not a horror job'}), 404
+    if job.get('status') == 'archived':
+        return jsonify({'success': False, 'error': 'This job is archived'}), 400
+    notes = str((request.get_json(silent=True) or {}).get('notes') or '').strip()
+    if not start_blueprint(job_id, notes):
+        return jsonify({'success': False, 'error': 'A blueprint run is already in progress'}), 409
+    return jsonify({'success': True, 'status': 'running'}), 202
+
+
+@ideas_bp.route('/api/blueprint/<job_id>/approve', methods=['POST'])
+def api_blueprint_approve(job_id: str):
+    """Save the chosen title / thumbnail text and edited opening; mark blueprint_approved."""
+    body = request.get_json(silent=True) or {}
+    try:
+        ti, hi = int(body.get('title_index')), int(body.get('thumbnail_index'))
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'error': 'Pick a title and a thumbnail text'}), 400
+    if get_blueprint_state(job_id)['status'] == 'running':
+        return jsonify({'success': False, 'error': 'Wait for the blueprint run to finish'}), 409
+    res = blueprint_engine.approve_blueprint(job_id, ti, hi, str(body.get('opening_text') or ''))
+    return jsonify(res), (200 if res['success'] else 400)

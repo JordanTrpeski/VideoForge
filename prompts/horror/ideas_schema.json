@@ -18,7 +18,7 @@
           "narrator",
           "first_wrong_thing",
           "why_they_cannot_leave",
-          "mechanism",
+          "core_threat",
           "threat_logic",
           "escalation",
           "ending_type",
@@ -51,12 +51,11 @@
             "type": "string",
             "minLength": 1
           },
-          "mechanism": {
+          "core_threat": {
             "type": "string",
             "minLength": 1,
             "maxLength": 90,
-            "description": "Format \"trigger -> effect\", 6 to 12 words.",
-            "pattern": "->"
+            "description": "What threatens the narrator and how it acts. At most 12 words."
           },
           "threat_logic": {
             "type": "string",
