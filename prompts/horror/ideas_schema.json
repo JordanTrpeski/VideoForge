@@ -54,8 +54,9 @@
           "mechanism": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 100,
-            "description": "How the threat spreads or acts. At most 12 words."
+            "maxLength": 90,
+            "description": "Format \"trigger -> effect\", 6 to 12 words.",
+            "pattern": "->"
           },
           "threat_logic": {
             "type": "string",

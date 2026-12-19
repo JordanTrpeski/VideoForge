@@ -557,6 +557,19 @@ def build_schema(base_schema: dict, ideation: dict) -> dict:
     return schema
 
 
+def count_words(text) -> int:
+    """
+    Count words that contain a letter or digit (so "->" and "—" are not words).
+
+    Args:
+        text: Any text.
+
+    Returns:
+        int: Word count.
+    """
+    return sum(1 for w in str(text or '').split() if any(c.isalnum() for c in w))
+
+
 def check_batch(ideas: list[dict]) -> list[str]:
     """
     Enforce batch-level rules JSON schema cannot express. Ranks are repaired in place
@@ -582,11 +595,11 @@ def check_batch(ideas: list[dict]) -> list[str]:
         warnings.append(f"Ending types used more than once: {dup_endings}")
 
     for n, idea in enumerate(ideas, 1):
-        if len(str(idea.get('logline', '')).split()) > 40:
+        if count_words(idea.get('logline', '')) > 40:
             warnings.append(f"Idea {n} logline is over 40 words")
-        if len(str(idea.get('opening_line', '')).split()) > 20:
+        if count_words(idea.get('opening_line', '')) > 20:
             warnings.append(f"Idea {n} opening_line is over 20 words")
-        if len(str(idea.get('mechanism', '')).split()) > 12:
+        if count_words(idea.get('mechanism', '')) > 12:
             warnings.append(f"Idea {n} mechanism is over 12 words")
     return warnings
 

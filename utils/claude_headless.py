@@ -89,6 +89,28 @@ def resolve_claude_bin(claude_bin: str) -> Optional[str]:
     return resolved
 
 
+# cmd.exe metacharacters. They can only occur inside JSON strings, where a \uXXXX
+# escape means exactly the same thing, so escaping them keeps .cmd shims from
+# treating them as redirects, pipes or variables.
+_CMD_META_ESCAPES = {c: f'\\u{ord(c):04x}' for c in '<>&|^%!'}
+
+
+def _cmd_safe_json(obj: dict) -> str:
+    """
+    Serialise JSON compactly with cmd.exe metacharacters written as \\u escapes.
+
+    Args:
+        obj: JSON-serialisable object.
+
+    Returns:
+        str: Equivalent JSON text containing none of < > & | ^ % !
+    """
+    text = json.dumps(obj, separators=(',', ':'), ensure_ascii=True)
+    for ch, esc in _CMD_META_ESCAPES.items():
+        text = text.replace(ch, esc)
+    return text
+
+
 def _classify_error_text(text: str) -> str:
     """
     Decide whether an error message is a subscription usage limit.
@@ -150,7 +172,7 @@ def run_prompt(
         return _fail(label, 'not_installed',
                      f"'{claude_bin}' not found on PATH — install Claude Code or set headless.claude_bin")
 
-    schema_arg = json.dumps(schema, separators=(',', ':'), ensure_ascii=True)
+    schema_arg = _cmd_safe_json(schema)
     cmd = [
         resolved, '-p', _SHORT_INSTRUCTION,
         '--model', model,

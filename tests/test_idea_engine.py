@@ -151,6 +151,16 @@ class IdeaEngineTests(unittest.TestCase):
         self.assertIn('mechanism', item)
         self.assertNotIn('self_score', item)
         self.assertEqual(item['rank']['maximum'], self.config['ideation']['ideas_per_run'])
+        # '->' in the schema must survive the trip through a .cmd shim unchanged.
+        self.assertEqual(item['mechanism']['pattern'], '->')
+
+    def test_schema_arg_has_no_cmd_metacharacters(self) -> None:
+        """The --json-schema argument contains no cmd.exe metacharacters but round-trips exactly."""
+        obj = {'a': '-> <b> & c | d ^ 50% !', 'n': [1, 2]}
+        text = claude_headless._cmd_safe_json(obj)
+        for ch in '<>&|^%!':
+            self.assertNotIn(ch, text)
+        self.assertEqual(json.loads(text), obj)
 
     def test_overrides_and_seed(self) -> None:
         """Pinned frame slots are used and the owner's seed goes into the prompt."""
@@ -189,7 +199,9 @@ class IdeaEngineTests(unittest.TestCase):
         self.assertEqual(ideas[2]['rank'], 1)
         self.assertTrue(any('renumbered' in w for w in warnings))
         self.assertTrue(any('Ending types used more than once' in w for w in warnings))
-        good = [{'rank': 1, 'ending_type': 'a'}, {'rank': 2, 'ending_type': 'b'}]
+        twelve = 'signing proof of service with wrong name -> you become the served man'
+        self.assertEqual(idea_engine.count_words(twelve), 12)
+        good = [{'rank': 1, 'ending_type': 'a', 'mechanism': twelve}, {'rank': 2, 'ending_type': 'b'}]
         self.assertEqual(idea_engine.check_batch(good), [])
 
     def test_pick_one_per_batch_and_discarded_feed_history(self) -> None:
