@@ -1,0 +1,149 @@
+{
+  "channel": {
+    "name": "Horror Stories",
+    "handle": "",
+    "niche": "horror_narration",
+    "platforms": ["youtube"],
+    "target_length_seconds": 600
+  },
+  "voice": {
+    "provider": "kokoro",
+    "target_wpm": 150
+  },
+  "headless": {
+    "claude_bin": "claude",
+    "timeout_seconds": 600,
+    "prompts": {
+      "ideas":     {"model": "sonnet", "effort": "medium"},
+      "blueprint": {"model": "opus",   "effort": "high"},
+      "write":     {"model": "opus",   "effort": "high"},
+      "edit":      {"model": "sonnet", "effort": "medium"}
+    }
+  },
+  "ideation": {
+    "ideas_per_run": 8,
+    "history_in_prompt": 40,
+    "similarity_reject_threshold": 0.45,
+    "narrator_suggestions_per_run": 5,
+    "recent_threat_types_to_avoid": 3,
+    "prompt_file": "prompts/horror/ideas_prompt.txt",
+    "schema_file": "prompts/horror/ideas_schema.json",
+    "settings": [
+      "a 24-hour laundromat on a highway with no town nearby",
+      "a cell tower maintenance shed on a ridge during an ice storm",
+      "a municipal water treatment plant on the night shift",
+      "a parking garage under a closed hospital",
+      "a self-storage facility after the gate code changes",
+      "a wind farm service platform in the North Sea",
+      "a long-haul sleeper train stalled between stations",
+      "a remote weather station that reports automatically",
+      "a deep-freeze warehouse for a grocery chain",
+      "a highway rest area with a broken vending machine",
+      "a salt mine converted into document archive storage",
+      "a dialysis clinic after closing",
+      "a decommissioned ski lift kept running for maintenance",
+      "a 911 dispatch center in a rural county",
+      "a fish processing ship in the Bering Sea",
+      "a model home in an unfinished subdivision",
+      "a church basement used for a weekly support group",
+      "a hotel's lost-and-found room",
+      "a pumping station for a city's storm drains",
+      "a night bus route with only one regular passenger",
+      "a wildfire lookout tower in the off-season",
+      "a call center for a home-security company",
+      "a quarry lake with a submerged village",
+      "a tunnel-boring machine crew underground",
+      "a tiny island lighthouse converted into an Airbnb",
+      "a university anatomy lab during winter break",
+      "a crematorium's after-hours intake room"
+    ],
+    "threat_types": [
+      "an entity that copies people imperfectly",
+      "a rule-based presence that punishes a specific action",
+      "a place that is slowly becoming somewhere else",
+      "a recording or signal that should not exist",
+      "a person who is not who everyone agrees they are",
+      "a time loop or time slip with a cost",
+      "something that only exists when not observed",
+      "a contagion of behaviour, not disease",
+      "a creature with a predictable hunting pattern",
+      "a bargain that is being collected on",
+      "a missing person who keeps coming back slightly wrong",
+      "the narrator's own memory being edited",
+      "an architectural impossibility (extra rooms, wrong distances)"
+    ],
+    "eras": [
+      {"value": "present day", "weight": 8},
+      {"value": "the late 2010s, smartphones everywhere", "weight": 3},
+      {"value": "the early 2000s, dial-up and flip phones", "weight": 2},
+      {"value": "the 1990s, before everyone had a phone", "weight": 1},
+      {"value": "the 1970s", "weight": 1}
+    ],
+    "tones": [
+      "slow-burn dread",
+      "cold, clinical and procedural",
+      "lonely and melancholy",
+      "paranoid and claustrophobic",
+      "deadpan and matter-of-fact until it isn't",
+      "frantic, told in the aftermath"
+    ],
+    "pov_devices": [
+      "first-person retelling years later",
+      "first-person told as it happens, tonight",
+      "a written incident report that becomes personal",
+      "a series of voicemails or logs the narrator left",
+      "a warning addressed directly to the listener"
+    ],
+    "narrator_roles": [
+      "night-shift security guard",
+      "long-haul trucker",
+      "hospice nurse",
+      "elevator technician",
+      "wildland firefighter",
+      "meter reader",
+      "court stenographer",
+      "home inspector",
+      "locksmith",
+      "deep-sea welder",
+      "bus driver",
+      "veterinary technician",
+      "radio DJ on the overnight slot",
+      "tree surgeon",
+      "census worker",
+      "insurance claims adjuster",
+      "hotel night auditor",
+      "sewer inspector",
+      "piano tuner",
+      "forensic cleaner",
+      "railway signal maintainer",
+      "school custodian during summer break"
+    ],
+    "ending_types": [
+      "the narrator escapes but something followed them",
+      "the narrator realises they were the threat all along",
+      "an ambiguous ending that recontextualises the opening line",
+      "a bleak ending where the rule wins",
+      "a costly victory: they survive by sacrificing something specific",
+      "the story ends mid-event, with the listener now implicated"
+    ],
+    "banned_cliches": [
+      "cabin in the woods",
+      "Ouija boards",
+      "creepy dolls",
+      "haunted mirrors",
+      "\"a chill ran down my spine\"",
+      "\"little did I know\"",
+      "\"I'll never forget that night\"",
+      "narrators named Sarah, Emily, Elara or Jake",
+      "existing creepypastas (Slender Man, Jeff the Killer, Smile Dog, etc.)",
+      "SCP Foundation objects or terminology",
+      "skinwalkers and wendigos",
+      "it was all a dream",
+      "a creepy child singing a nursery rhyme",
+      "the call is coming from inside the house",
+      "an evil twin reveal",
+      "an old Native American burial ground",
+      "a demon summoned by teenagers"
+    ]
+  }
+}
