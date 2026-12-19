@@ -87,6 +87,10 @@
         "final_line": {"type": "string", "minLength": 1}
       }
     },
-    "content_flags": {"type": "array", "items": {"type": "string", "minLength": 1}}
+    "content_flags": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "description": "Only real policy risks, each naming the beat and content. No reassurances. Usually empty."
+    }
   }
 }
