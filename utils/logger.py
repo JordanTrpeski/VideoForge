@@ -6,6 +6,7 @@ Shared logging setup used by every VideoForge module.
 Input:  module_name string
 Output: configured logging.Logger instance
 Logs:   logs/<module_name>.log, logs/main.log, logs/errors.log
+        (folder overridable with VIDEOFORGE_LOG_DIR, used by the tests)
 
 Dependencies:
     - logging (stdlib)
@@ -20,6 +21,17 @@ import logging
 import os
 
 
+def log_dir() -> str:
+    """
+    Folder log files are written to.
+
+    Returns:
+        str: VIDEOFORGE_LOG_DIR if set (tests point it at a temp folder),
+             otherwise 'logs'.
+    """
+    return os.getenv('VIDEOFORGE_LOG_DIR', '').strip() or 'logs'
+
+
 def setup_logger(module_name: str) -> logging.Logger:
     """
     Set up dual logging: module-specific file + combined main.log + errors.log.
@@ -32,7 +44,8 @@ def setup_logger(module_name: str) -> logging.Logger:
         logging.Logger: Fully configured logger instance with four handlers:
                         module file, main.log, errors.log, and console.
     """
-    os.makedirs('logs', exist_ok=True)
+    folder = log_dir()
+    os.makedirs(folder, exist_ok=True)
 
     logger = logging.getLogger(module_name)
     logger.setLevel(logging.DEBUG)
@@ -47,17 +60,17 @@ def setup_logger(module_name: str) -> logging.Logger:
     )
 
     # 1. Module-specific log file
-    module_handler = logging.FileHandler(f'logs/{module_name}.log')
+    module_handler = logging.FileHandler(os.path.join(folder, f'{module_name}.log'), encoding='utf-8')
     module_handler.setLevel(logging.DEBUG)
     module_handler.setFormatter(formatter)
 
     # 2. Combined main.log
-    main_handler = logging.FileHandler('logs/main.log')
+    main_handler = logging.FileHandler(os.path.join(folder, 'main.log'), encoding='utf-8')
     main_handler.setLevel(logging.INFO)
     main_handler.setFormatter(formatter)
 
     # 3. Errors-only log
-    error_handler = logging.FileHandler('logs/errors.log')
+    error_handler = logging.FileHandler(os.path.join(folder, 'errors.log'), encoding='utf-8')
     error_handler.setLevel(logging.ERROR)
     error_handler.setFormatter(formatter)
 

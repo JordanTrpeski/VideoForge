@@ -44,7 +44,7 @@ from database import (create_job, get_all_jobs, get_channels, get_job,
                       get_all_analytics_for_job, get_linked_job,
                       get_reviews_due, mark_review_completed)
 from utils.config_loader import get_default_channel, load_channel_config
-from utils.logger import setup_logger
+from utils.logger import log_dir, setup_logger
 from webhook import webhook_bp
 from ideas_dashboard import ideas_bp
 
@@ -402,7 +402,7 @@ def _load_config(channel_slug: str = None) -> dict:
 def _read_log_lines(module: str = 'main', level: str = 'ALL',
                     job_filter: str = '', limit: int = 200) -> list:
     """Parse and filter lines from a log file."""
-    log_file = Path(f'logs/{module}.log')
+    log_file = Path(log_dir()) / f'{module}.log'
     if not log_file.exists():
         return []
 
@@ -574,9 +574,10 @@ def _status_color(status: str) -> str:
         'captioning': 'blue', 'metadata': 'blue', 'review': 'amber',
         'uploading': 'purple', 'posted': 'green', 'failed': 'red',
         'candidate': 'gray', 'archived': 'gray',
-        # Horror stage 1 (premise → blueprint); never picked up by the batch runner
+        # Horror stage 1 (premise → blueprint → script); never picked up by the batch runner
         'premise_picked': 'purple', 'blueprinting': 'blue',
         'blueprint_review': 'amber', 'blueprint_approved': 'green',
+        'writing': 'blue', 'script_review': 'amber', 'script_approved': 'green',
     }
     return mapping.get(status, 'gray')
 
@@ -776,7 +777,7 @@ def job_detail(job_id):
     horror_bp = None
     if job.get('mode') == 'horror':
         from ideas_dashboard import blueprint_context
-        horror_bp = blueprint_context(job)
+        horror_bp = blueprint_context(job, view=request.args.get('view'))
 
     return render_template('job_detail.html',
                            job=job,

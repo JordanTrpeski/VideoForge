@@ -1,4 +1,6 @@
-{# Horror job — Prompt 2 blueprint review. Included by job_detail.html when job.mode == 'horror'. #}
+{# Horror job — Prompt 2 blueprint review, or (once the blueprint is approved) the Prompt 3
+   script review from horror_script.html. Included by job_detail.html when job.mode == 'horror'.
+   In the script stage the blueprint is still viewable read-only with ?view=blueprint. #}
 {% set hb = horror_bp %}
 {% set bp = hb.bp %}
 {% set st = hb.state %}
@@ -9,6 +11,17 @@
 <div class="text-xs mb-4" style="color:var(--muted)">
     From premise <a href="/ideas" class="text-blue-400 hover:underline">#{{ hb.premise.id }} {{ hb.premise.working_title }}</a>
     {% if hb.premise.frame %} · {{ hb.premise.frame.setting }}{% endif %}
+</div>
+{% endif %}
+
+{% if hb.script_stage and hb.view != 'blueprint' %}
+{% include 'horror_script.html' %}
+{% else %}
+
+{% if hb.readonly %}
+<div class="flex items-center justify-between mb-4 px-4 py-2.5 rounded-lg text-xs" style="background:#0f1a2e;border:1px solid var(--border)">
+    <span class="text-slate-300">Approved blueprint — read-only. The script is written from this version.</span>
+    <a href="/jobs/{{ job.id }}" class="text-blue-400 hover:underline">&larr; Back to script</a>
 </div>
 {% endif %}
 
@@ -74,7 +87,7 @@
             <div class="space-y-2">
                 {% for t in bp.title_options %}
                 <label class="flex items-start gap-2 p-2 rounded cursor-pointer hover:bg-slate-800/50" style="border:1px solid var(--border)">
-                    <input type="radio" name="bp-title" value="{{ loop.index0 }}" class="mt-0.5"
+                    <input type="radio" name="bp-title" value="{{ loop.index0 }}" class="mt-0.5" {% if hb.readonly %}disabled{% endif %}
                            {% if (hb.approved and hb.approved.title_index == loop.index0) or (not hb.approved and loop.first) %}checked{% endif %}>
                     <span class="text-slate-200 text-sm leading-snug">{{ t }}
                         <span class="text-xs ml-1" style="color:var(--muted)">{{ t|length }}</span></span>
@@ -87,7 +100,7 @@
             <div class="space-y-2">
                 {% for t in bp.thumbnail_text_options %}
                 <label class="flex items-start gap-2 p-2 rounded cursor-pointer hover:bg-slate-800/50" style="border:1px solid var(--border)">
-                    <input type="radio" name="bp-thumb" value="{{ loop.index0 }}" class="mt-0.5"
+                    <input type="radio" name="bp-thumb" value="{{ loop.index0 }}" class="mt-0.5" {% if hb.readonly %}disabled{% endif %}
                            {% if (hb.approved and hb.approved.thumbnail_index == loop.index0) or (not hb.approved and loop.first) %}checked{% endif %}>
                     <span class="text-white text-sm font-bold tracking-wide uppercase">{{ t }}</span>
                 </label>
@@ -100,12 +113,15 @@
         <p class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Opening text</p>
         <span id="bp-opening-count" class="text-xs font-mono" style="color:var(--muted)"></span>
     </div>
-    <textarea id="bp-opening" class="inp leading-relaxed" rows="6" oninput="bpCountOpening()">{{ hb.approved.opening_text if hb.approved else bp.opening_text }}</textarea>
+    <textarea id="bp-opening" class="inp leading-relaxed" rows="6" oninput="bpCountOpening()" {% if hb.readonly %}readonly{% endif %}>{{ hb.approved.opening_text if hb.approved else bp.opening_text }}</textarea>
 
     <div class="flex items-center gap-2 mt-4">
+        {% if not hb.readonly %}
         <button type="button" id="bp-approve-btn" class="btn btn-success" onclick="bpApprove()">
             {% if hb.approved %}Save approval again{% else %}Approve blueprint{% endif %}
         </button>
+        <span class="text-xs" style="color:var(--muted)">Approving starts writing the script.</span>
+        {% endif %}
         {% if hb.approved %}
         <span class="text-xs text-green-400">Approved {{ (hb.approved.approved_at or '')[:16]|replace('T', ' ') }}{% if hb.approved.opening_edited %} · opening edited{% endif %}</span>
         {% endif %}
@@ -244,7 +260,7 @@
 {% endif %}
 
 <!-- Regenerate -->
-{% if job.status != 'archived' and (bp or st.status in ('failed', 'interrupted')) %}
+{% if job.status != 'archived' and not hb.readonly and (bp or st.status in ('failed', 'interrupted')) %}
 <div class="card rounded-lg p-5 mb-5">
     <div class="flex items-center justify-between mb-2">
         <h2 class="font-semibold text-white text-sm">Regenerate</h2>
@@ -339,10 +355,11 @@
             title_index: parseInt(title.value, 10), thumbnail_index: parseInt(thumb.value, 10),
             opening_text: document.getElementById('bp-opening').value});
         if (!r.ok) { alert(r.data.error || 'Could not approve'); return; }
-        location.reload();
+        location.href = `/jobs/${JOB}`;
     };
 
     bpCountOpening();
     {% if st.status == 'running' %}setBusy(true); timer = setTimeout(poll, 2000);{% endif %}
 })();
 </script>
+{% endif %}

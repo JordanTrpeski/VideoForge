@@ -15,7 +15,11 @@ Endpoints:
     POST /api/ideas/<id>/restore      — back to pitched
     GET  /api/blueprint/<job>/status  — blueprint run state for a job
     POST /api/blueprint/<job>/regenerate — run Prompt 2 again (JSON {notes})
-    POST /api/blueprint/<job>/approve — save title/thumbnail picks + opening, approve
+    POST /api/blueprint/<job>/approve — save title/thumbnail picks + opening, approve,
+                                        then start Prompt 3 (writing) in the background
+    GET  /api/script/<job>/status     — write run state for a job
+    POST /api/script/<job>/regenerate — rewrite all (JSON {notes}) or one beat ({notes, beat})
+    POST /api/script/<job>/approve    — save beat edits, rewrite narration.txt, approve
 
 Input:  Browser requests
 Output: HTML page + JSON responses
@@ -34,7 +38,7 @@ from flask import Blueprint, jsonify, render_template, request, session
 
 # 3. Local modules
 from database import get_channels, get_job
-from modules import blueprint_engine, idea_engine
+from modules import blueprint_engine, idea_engine, write_engine
 from utils.config_loader import load_channel_config
 from utils.logger import setup_logger
 
@@ -398,15 +402,18 @@ def start_blueprint(job_id: str, notes: str = '') -> bool:
     return True
 
 
-def blueprint_context(job: dict) -> dict:
+def blueprint_context(job: dict, view: Optional[str] = None) -> dict:
     """
     Everything the job page needs to render the horror blueprint section.
 
     Args:
         job: Job row.
+        view: 'blueprint' to show the (read-only) blueprint once the job is in the
+              script stage; otherwise the script review is shown then.
 
     Returns:
-        dict: wrapper, bp, stats, warnings, versions, premise, state, approved, config limits.
+        dict: wrapper, bp, stats, warnings, versions, premise, state, approved, config
+              limits, script_stage, readonly, script (script review context).
     """
     config = load_channel_config(job.get('channel_id') or 'horror')
     out_dir = config.get('blueprint', {}).get('output_dir', 'output/scripts')
@@ -432,6 +439,10 @@ def blueprint_context(job: dict) -> dict:
         'state': get_blueprint_state(job['id']),
         'length_seconds': int(config['channel']['target_length_seconds']),
         'word_target': blueprint_engine.word_target(config),
+        'script_stage': job.get('status') in SCRIPT_STAGE_STATUSES,
+        'view': 'blueprint' if view == 'blueprint' else 'script',
+        'readonly': job.get('status') in SCRIPT_STAGE_STATUSES,
+        'script': script_context(job, config) if job.get('status') in SCRIPT_STAGE_STATUSES else None,
     }
 
 
@@ -466,4 +477,173 @@ def api_blueprint_approve(job_id: str):
     if get_blueprint_state(job_id)['status'] == 'running':
         return jsonify({'success': False, 'error': 'Wait for the blueprint run to finish'}), 409
     res = blueprint_engine.approve_blueprint(job_id, ti, hi, str(body.get('opening_text') or ''))
+    if not res['success']:
+        return jsonify(res), 400
+    res['write_started'] = start_write(job_id)
+    return jsonify(res), 200
+
+
+# ---------------------------------------------------------------------------
+# Prompt 3 — writing the narration (background, one run per job)
+# ---------------------------------------------------------------------------
+
+_write_lock = threading.Lock()
+_write_states: dict = {}   # job_id -> {status, started_at, finished_at, error, error_type, message, version, beat}
+
+SCRIPT_STAGE_STATUSES = (blueprint_engine.STATUS_APPROVED, write_engine.STATUS_WRITING,
+                         write_engine.STATUS_REVIEW, write_engine.STATUS_APPROVED)
+
+
+def get_write_state(job_id: str) -> dict:
+    """
+    Write run state for a job, with elapsed seconds ('interrupted' if the DB says
+    writing but no thread is running here).
+
+    Args:
+        job_id: Job id.
+
+    Returns:
+        dict: {status: idle|running|done|failed|interrupted, elapsed, beat, error_type, message, ...}
+    """
+    with _write_lock:
+        st = dict(_write_states.get(job_id) or {'status': 'idle', 'started_at': None, 'finished_at': None,
+                                                'error': None, 'error_type': None, 'message': None,
+                                                'beat': None})
+    if st['status'] != 'running':
+        job = get_job(job_id) or {}
+        if job.get('status') == write_engine.STATUS_WRITING:
+            st['status'] = 'interrupted'
+            st['message'] = 'The writing run was interrupted (the dashboard restarted). Regenerate to try again.'
+    if st.get('started_at'):
+        st['elapsed'] = round((st.get('finished_at') or time.time()) - st['started_at'], 1)
+    else:
+        st['elapsed'] = 0
+    return st
+
+
+def _run_write_thread(job_id: str, notes: str, beat: Optional[int]) -> None:
+    """
+    Background worker for write_engine.run_write.
+
+    Args:
+        job_id: Job id.
+        notes: Owner notes ('' for none).
+        beat: Beat index for a single-beat rewrite, or None.
+
+    Returns:
+        None
+    """
+    try:
+        res = write_engine.run_write(job_id, owner_notes=notes, beat_index=beat)
+    except Exception as e:
+        logger.error(f"[JOB {job_id}] Write thread crashed: {e}", exc_info=True)
+        res = {'success': False, 'error_type': 'crash', 'error': str(e)}
+    timeout = 900
+    try:
+        cfg = load_channel_config((get_job(job_id) or {}).get('channel_id') or 'horror')
+        timeout = int(cfg['headless']['prompts']['write'].get('timeout_seconds')
+                      or cfg['headless'].get('timeout_seconds', 600))
+    except Exception:
+        pass
+    with _write_lock:
+        st = _write_states[job_id]
+        st['finished_at'] = time.time()
+        if res.get('success'):
+            st.update(status='done', version=res.get('version'), message=None)
+        else:
+            st.update(status='failed', error=res.get('error'), error_type=res.get('error_type'),
+                      message=error_message(res.get('error_type'), res.get('error'), timeout))
+    logger.info(f"[JOB {job_id}] Write thread finished: "
+                f"{'done' if res.get('success') else 'failed (' + str(res.get('error_type')) + ')'}")
+
+
+def start_write(job_id: str, notes: str = '', beat: Optional[int] = None) -> bool:
+    """
+    Start a write run (whole story or one beat) in the background unless one is running.
+
+    Args:
+        job_id: Job id.
+        notes: Owner notes.
+        beat: Beat index for a single-beat rewrite, or None for the whole story.
+
+    Returns:
+        bool: True if a run was started.
+    """
+    with _write_lock:
+        if (_write_states.get(job_id) or {}).get('status') == 'running':
+            return False
+        _write_states[job_id] = {'status': 'running', 'started_at': time.time(), 'finished_at': None,
+                                 'error': None, 'error_type': None, 'message': None, 'version': None,
+                                 'beat': beat}
+    logger.info(f"[JOB {job_id}] Write run started from dashboard — "
+                f"{'beat ' + str(beat) if beat else 'full script'}, notes: {'yes' if notes else 'no'}")
+    threading.Thread(target=_run_write_thread, args=(job_id, notes, beat), daemon=True).start()
+    return True
+
+
+def script_context(job: dict, config: dict) -> dict:
+    """
+    Everything the job page needs to render the script review.
+
+    Args:
+        job: Job row.
+        config: Merged channel config.
+
+    Returns:
+        dict: wrapper, beats, stats, warnings, versions, state, est duration, approved.
+    """
+    out_dir = write_engine._output_dir(config)
+    data = write_engine.load_script(job['id'], out_dir)
+    checks = (data or {}).get('checks') or {}
+    stats = checks.get('stats') or {}
+    per = {p['index']: p for p in stats.get('per_beat') or []}
+    beats = [dict(b, check=per.get(b['index'], {})) for b in (data or {}).get('beats') or []]
+    return {
+        'wrapper': data,
+        'beats': beats,
+        'stats': stats,
+        'warnings': checks.get('warnings') or [],
+        'approved': (data or {}).get('approved'),
+        'versions': [p.name for p in write_engine.list_versions(job['id'], out_dir)],
+        'state': get_write_state(job['id']),
+        'beat_tolerance': float(config['write']['beat_budget_tolerance']),
+        'target_wpm': int(config['voice']['target_wpm']),
+    }
+
+
+@ideas_bp.route('/api/script/<job_id>/status')
+def api_script_status(job_id: str):
+    """Return the write run state for a job."""
+    return jsonify(get_write_state(job_id))
+
+
+@ideas_bp.route('/api/script/<job_id>/regenerate', methods=['POST'])
+def api_script_regenerate(job_id: str):
+    """Rewrite the whole script, or one beat ({beat: n}), with optional notes. 409 if running."""
+    job = get_job(job_id)
+    if not job or job.get('mode') != 'horror':
+        return jsonify({'success': False, 'error': f'Job {job_id} is not a horror job'}), 404
+    if job.get('status') not in write_engine.STARTABLE:
+        return jsonify({'success': False, 'error': 'Approve the blueprint first'}), 400
+    body = request.get_json(silent=True) or {}
+    notes = str(body.get('notes') or '').strip()
+    beat = body.get('beat')
+    try:
+        beat = int(beat) if beat not in (None, '') else None
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'error': 'Bad beat number'}), 400
+    if beat is not None and job.get('status') not in (write_engine.STATUS_REVIEW, write_engine.STATUS_APPROVED):
+        return jsonify({'success': False, 'error': 'Write the whole script before rewriting one beat'}), 400
+    if get_blueprint_state(job_id)['status'] == 'running' or not start_write(job_id, notes, beat):
+        return jsonify({'success': False, 'error': 'A run is already in progress for this job'}), 409
+    return jsonify({'success': True, 'status': 'running'}), 202
+
+
+@ideas_bp.route('/api/script/<job_id>/approve', methods=['POST'])
+def api_script_approve(job_id: str):
+    """Save beat edits ({beats: [{index, text}]}), rewrite narration.txt, mark script_approved."""
+    if get_write_state(job_id)['status'] == 'running':
+        return jsonify({'success': False, 'error': 'Wait for the writing run to finish'}), 409
+    body = request.get_json(silent=True) or {}
+    res = write_engine.approve_script(job_id, body.get('beats') or [])
     return jsonify(res), (200 if res['success'] else 400)

@@ -16,9 +16,17 @@
     "prompts": {
       "ideas":     {"model": "sonnet", "effort": "medium"},
       "blueprint": {"model": "opus",   "effort": "high"},
-      "write":     {"model": "opus",   "effort": "high"},
+      "write":     {"model": "opus",   "effort": "high", "timeout_seconds": 900},
       "edit":      {"model": "sonnet", "effort": "medium"}
     }
+  },
+  "write": {
+    "prompt_file": "prompts/horror/write_prompt.txt",
+    "schema_file": "prompts/horror/write_schema.json",
+    "output_dir": "output/scripts",
+    "beat_budget_tolerance": 0.15,
+    "total_tolerance": 0.07,
+    "max_ellipses": 2
   },
   "blueprint": {
     "prompt_file": "prompts/horror/blueprint_prompt.txt",
@@ -32,6 +40,7 @@
     "title_max_chars": 60,
     "thumbnail_max_words": 4,
     "ending_window_seconds": 90,
+    "threat_rules_max": 3,
     "clickbait_words": ["shocking", "insane", "you won't believe", "gone wrong", "must watch",
                         "terrifying", "scariest", "real footage", "100%", "omg"]
   },

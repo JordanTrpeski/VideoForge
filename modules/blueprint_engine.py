@@ -235,6 +235,8 @@ def build_schema(base_schema: dict, config: dict) -> dict:
     props['beats']['maxItems'] = int(bp['beats_max'])
     props['title_options']['items']['maxLength'] = int(bp['title_max_chars'])
     props['beats']['items']['properties']['start_second']['maximum'] = int(config['channel']['target_length_seconds'])
+    if bp.get('threat_rules_max'):
+        props['threat_bible']['properties']['rules_or_behaviour']['maxItems'] = int(bp['threat_rules_max'])
     return schema
 
 
@@ -294,6 +296,10 @@ def validate_blueprint(bp: dict, config: dict) -> tuple[list[str], dict]:
         elif p >= q:
             warnings.append(f"Planted detail '{d.get('detail', '')[:40]}' pays off at beat {q}, "
                             f"not after it is planted (beat {p})")
+
+    rules = (bp.get('threat_bible') or {}).get('rules_or_behaviour') or []
+    if cfg.get('threat_rules_max') and len(rules) > int(cfg['threat_rules_max']):
+        warnings.append(f"Threat has {len(rules)} rules (max {cfg['threat_rules_max']} — keep it followable by ear)")
 
     bait = [w.lower() for w in cfg.get('clickbait_words', [])]
     for t in bp.get('title_options') or []:

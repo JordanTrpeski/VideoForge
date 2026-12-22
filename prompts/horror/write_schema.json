@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["beats"],
+  "properties": {
+    "beats": {
+      "type": "array",
+      "description": "One entry per blueprint beat, same count and order.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["index", "text"],
+        "properties": {
+          "index": {"type": "integer", "minimum": 1},
+          "text": {"type": "string", "minLength": 1, "description": "The narration for this beat only: plain spoken text, paragraphs separated by blank lines."}
+        }
+      }
+    }
+  }
+}

@@ -21,6 +21,15 @@ Stay faithful to the premise: its narrator role, first wrong thing, reason they 
 5. Ending. The ending lands in the final ~60 seconds. The last line should linger, not explain: an image, a small action, an unanswered detail. Never end on a moral or a summary.
 6. One promise. The title, the thumbnail text and the opening must all sell the SAME single promise — the one question or situation the viewer clicks for. Write that promise first, then make every one of them serve it.
 
+== BUILT FOR LISTENING ==
+This story will be heard, not read. A listener cannot scroll back, so:
+- At most 3 named characters in the whole story, the narrator included. Everyone else is "the clerk", "my sister", "the man in the truck".
+- The threat must be explainable in one plain sentence. Write that sentence as threat_bible.what_it_is.
+- At most 3 threat rules in threat_bible.rules_or_behaviour.
+- Never introduce a list of names (old victims, previous owners, past identities). Show the pattern through one concrete image instead.
+- If a name or identity changes, say it plainly in the narration plan ("now everyone calls me Dale") so a listener can't get lost.
+- Every reveal in the reveal schedule must be understandable the first time it is heard, without rewinding or remembering a minor detail from minutes earlier.
+
 == BEATS ==
 {beats_min} to {beats_max} beats. For each beat give: index (starting at 1), a short label, start_second (when it starts in the {target_length_seconds}-second runtime; beat 1 starts at 0, start_second always increases, and the final beat starts in the last ~90 seconds), its purpose in the structure, a 2–3 sentence summary of what happens, tension from 1 to 10, and word_budget (how many narration words it gets; roughly its duration × {target_wpm} / 60).
 

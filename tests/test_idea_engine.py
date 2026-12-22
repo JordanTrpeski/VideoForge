@@ -7,7 +7,7 @@ PATH (no real Claude call is made) and an isolated temporary database.
 
 Input:  none
 Output: unittest results
-Logs:   logs/idea_engine.log, logs/claude_headless.log, logs/ideas_dashboard.log
+Logs:   a temp folder (VIDEOFORGE_LOG_DIR) — never the real logs/
 
 Run:
     venv312\\Scripts\\python.exe -m unittest tests.test_idea_engine -v
@@ -31,6 +31,7 @@ os.chdir(ROOT)
 # Isolated database + fake claude dir, set BEFORE importing database.
 _TMP = tempfile.mkdtemp(prefix='vf_idea_test_')
 os.environ['VIDEOFORGE_DB_PATH'] = str(Path(_TMP) / 'test.db')
+os.environ['VIDEOFORGE_LOG_DIR'] = str(Path(_TMP) / 'logs')   # never the real logs/
 os.environ['ANTHROPIC_API_KEY'] = 'sk-ant-test-should-be-stripped'
 os.environ['ANTHROPIC_AUTH_TOKEN'] = 'token-should-be-stripped'
 _FAKE_DIR = Path(_TMP) / 'bin'
@@ -56,6 +57,37 @@ _FAKE_PY = textwrap.dedent(r'''
     elif mode == "nostruct":
         env = {"type": "result", "subtype": "success", "is_error": False, "result": "hi",
                "session_id": "s-ns"}
+    elif "beats" in schema["properties"] and "text" in schema["properties"]["beats"]["items"]["properties"]:
+        # Writer (Prompt 3). Opening / final line come from the <<< >>> blocks in the prompt.
+        import re
+        blocks = re.findall(r"<<<\n(.*?)\n>>>", prompt, re.S)
+        opening, final = blocks[0], blocks[1]
+        per = int(os.environ.get("FAKE_WRITE_WORDS", "150"))
+        beats_s = schema["properties"]["beats"]
+        only = beats_s["items"]["properties"]["index"].get("enum")
+        def fill(k, word):
+            return " ".join([word] * max(k, 0))
+        def nwords(t):
+            return len(t.split())
+        out = []
+        if only:
+            out.append({"index": only[0], "text": fill(per, "rewritten")})
+        else:
+            n = beats_s["minItems"]
+            for i in range(1, n + 1):
+                if i == 1:
+                    text = opening + "\n\n" + fill(per - nwords(opening), "quiet")
+                elif i == n:
+                    end = "" if os.environ.get("FAKE_WRITE_NO_FINAL") == "1" else final
+                    text = fill(per - nwords(end), "dark") + " " + end
+                else:
+                    text = fill(per, "night")
+                if i == 3 and os.environ.get("FAKE_WRITE_DIGITS") == "1":
+                    text += " It was 1987, at 11:49."
+                out.append({"index": i, "text": text.strip()})
+        env = {"type": "result", "subtype": "success", "is_error": False, "result": "",
+               "structured_output": {"beats": out}, "total_cost_usd": 0.7, "duration_ms": 12000,
+               "session_id": "s-write"}
     elif "beats" in schema["properties"]:
         # Blueprint (Prompt 2). FAKE_BP_BUDGET = word_budget per beat (10 beats).
         per = int(os.environ.get("FAKE_BP_BUDGET", "150"))
@@ -125,7 +157,7 @@ os.environ['FAKE_DUMP_DIR'] = str(_DUMP_DIR)
 
 # 3. Local modules (after env setup)
 from database import create_job, get_all_jobs, get_job, init_db  # noqa: E402
-from modules import blueprint_engine, idea_engine  # noqa: E402
+from modules import blueprint_engine, idea_engine, write_engine  # noqa: E402
 from utils import claude_headless  # noqa: E402
 from utils.config_loader import load_channel_config  # noqa: E402
 import ideas_dashboard  # noqa: E402
@@ -138,11 +170,14 @@ def _test_config(slug: str) -> dict:
     cfg = load_channel_config(slug)
     if 'blueprint' in cfg:
         cfg['blueprint']['output_dir'] = str(_SCRIPTS_DIR)
+    if 'write' in cfg:
+        cfg['write']['output_dir'] = str(_SCRIPTS_DIR)
     return cfg
 
 
 # Keep test blueprints out of the real output/scripts.
 blueprint_engine.load_channel_config = _test_config
+write_engine.load_channel_config = _test_config
 ideas_dashboard.load_channel_config = _test_config
 
 
@@ -407,11 +442,13 @@ class IdeasDashboardTests(unittest.TestCase):
 
 
 def _wait_blueprints(timeout: float = 60) -> None:
-    """Wait until no blueprint thread is running in the dashboard."""
+    """Wait until no blueprint or write thread is running in the dashboard."""
     deadline = time.time() + timeout
     while time.time() < deadline:
         with ideas_dashboard._bp_lock:
             busy = any(st.get('status') == 'running' for st in ideas_dashboard._bp_states.values())
+        with ideas_dashboard._write_lock:
+            busy = busy or any(st.get('status') == 'running' for st in ideas_dashboard._write_states.values())
         if not busy:
             return
         time.sleep(0.2)
@@ -440,7 +477,8 @@ class BlueprintTests(unittest.TestCase):
 
     def setUp(self) -> None:
         """Reset fake mode."""
-        os.environ.update(FAKE_MODE='ok', FAKE_SLEEP='0', FAKE_VARY='0', FAKE_BP_BUDGET='150')
+        os.environ.update(FAKE_MODE='ok', FAKE_SLEEP='0', FAKE_VARY='0', FAKE_BP_BUDGET='150',
+                          FAKE_WRITE_WORDS='150', FAKE_WRITE_DIGITS='0', FAKE_WRITE_NO_FINAL='0')
 
     def tearDown(self) -> None:
         """Let background blueprint threads finish before the next test changes the fake."""
@@ -591,8 +629,211 @@ class BlueprintTests(unittest.TestCase):
 
         listing = self.client.get('/jobs').get_data(as_text=True)
         for status, colour in (('premise_picked', 'purple'), ('blueprinting', 'blue'),
-                               ('blueprint_review', 'amber'), ('blueprint_approved', 'green')):
+                               ('blueprint_review', 'amber'), ('blueprint_approved', 'green'),
+                               ('writing', 'blue'), ('script_review', 'amber'), ('script_approved', 'green')):
             self.assertIn(f'<span class="badge badge-{colour}">{status}</span>', listing)
+
+
+
+def _approved_job(rng_seed: int) -> str:
+    """Pick a fresh premise, generate its blueprint and approve it (no writer started)."""
+    kept = _fresh_batch(rng_seed)
+    job_id = idea_engine.pick_premise(kept[0]['id'])['job_id']
+    assert blueprint_engine.run_blueprint(job_id)['success']
+    assert blueprint_engine.approve_blueprint(job_id, 0, 0, blueprint_engine.load_blueprint(
+        job_id, str(_SCRIPTS_DIR))['blueprint']['opening_text'])['success']
+    return job_id
+
+
+class WriteTests(unittest.TestCase):
+    """Prompt 3: writing the narration, checks, single-beat rewrites, versions, review page."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        """Schema, channel and Flask client."""
+        init_db()
+        idea_engine.ensure_premises_table()
+        idea_engine.register_channel('horror', load_channel_config('horror'))
+        import app as app_module
+        cls.client = app_module.app.test_client()
+
+    def setUp(self) -> None:
+        """Reset fake mode."""
+        os.environ.update(FAKE_MODE='ok', FAKE_SLEEP='0', FAKE_VARY='0', FAKE_BP_BUDGET='150',
+                          FAKE_WRITE_WORDS='150', FAKE_WRITE_DIGITS='0', FAKE_WRITE_NO_FINAL='0')
+
+    def tearDown(self) -> None:
+        """Let background threads finish."""
+        _wait_blueprints()
+
+    def test_logs_go_to_temp_dir_as_utf8(self) -> None:
+        """Tests never write to the real logs/; log files are UTF-8 (em dashes survive)."""
+        for lg in (write_engine.logger, blueprint_engine.logger, idea_engine.logger):
+            files = [h.baseFilename for h in lg.handlers if hasattr(h, 'baseFilename')]
+            self.assertTrue(files)
+            for f in files:
+                self.assertTrue(Path(f).resolve().is_relative_to(Path(_TMP).resolve()), f)
+        write_engine.logger.info('[JOB 999] em dash — arrow → check')
+        text = (Path(_TMP) / 'logs' / 'write_engine.log').read_text(encoding='utf-8')
+        self.assertIn('em dash — arrow → check', text)
+
+    def test_full_write_checks_pass(self) -> None:
+        """A clean write: opening + final verbatim, budgets OK, files saved, status script_review."""
+        job_id = _approved_job(21)
+        res = write_engine.run_write(job_id)
+        self.assertTrue(res['success'], res)
+        self.assertEqual(res['warnings'], [])
+        st = res['stats']
+        self.assertTrue(st['opening_ok'] and st['final_ok'] and st['total_ok'])
+        self.assertEqual(st['total_words'], 1500)
+        self.assertEqual(st['est_seconds'], 600)
+        self.assertEqual(get_job(job_id)['status'], 'script_review')
+        prompt = _prompt()
+        for key in write_engine.PLACEHOLDERS:
+            self.assertNotIn('{' + key + '}', prompt)
+        self.assertIn('Write all 10 beats', prompt)
+        self.assertIn('It stopped at zero.', prompt)
+        narration = (_SCRIPTS_DIR / f'{job_id}_narration.txt').read_text(encoding='utf-8')
+        self.assertTrue(narration.startswith('The dryer dryer'))
+        self.assertTrue(narration.rstrip().endswith('It stopped at zero.'))
+        self.assertEqual(narration.count('\n\n'), 10)   # 9 between beats + 1 inside beat 1
+        call = json.loads((_DUMP_DIR / 'call.json').read_text(encoding='utf-8'))
+        schema = json.loads(call['argv'][call['argv'].index('--json-schema') + 1])
+        self.assertEqual(schema['properties']['beats']['minItems'], 10)
+
+    def test_checks_catch_problems(self) -> None:
+        """Off-budget beats, missing final line, digits, ellipses and clichés become warnings."""
+        job_id = _approved_job(22)
+        os.environ.update(FAKE_WRITE_WORDS='200', FAKE_WRITE_DIGITS='1', FAKE_WRITE_NO_FINAL='1')
+        res = write_engine.run_write(job_id)
+        self.assertTrue(res['success'], res)
+        w = ' | '.join(res['warnings'])
+        self.assertIn('Beat 2 is 200 words vs a budget of 150', w)
+        self.assertIn('Story is 2,0', w)
+        self.assertIn("does not end with the blueprint's final line", w)
+        self.assertIn('beat 3: 1987', w)
+        self.assertIn('beat 3: 11:49', w)
+        self.assertFalse(res['stats']['final_ok'])
+        self.assertTrue(res['stats']['opening_ok'])
+
+        wrapper = blueprint_engine.load_blueprint(job_id, str(_SCRIPTS_DIR))
+        cfg = _test_config('horror')
+        beats = [{'index': 1, 'word_budget': 5, 'text': 'Changed opening... and... more... dots...'},
+                 {'index': 2, 'word_budget': 5, 'text': 'Then a chill ran down my spine. It stopped at zero.'}]
+        warnings, stats = write_engine.check_script(beats, wrapper, cfg)
+        joined = ' | '.join(warnings)
+        self.assertIn('does not start with the approved opening', joined)
+        self.assertIn('"..." used 4 times', joined)
+        self.assertIn('a chill ran down my spine', joined)
+        self.assertIn('Claude returned 2 beats; the blueprint has 10', joined)
+        self.assertTrue(stats['final_ok'])
+
+    def test_single_beat_rewrite_and_versions(self) -> None:
+        """Rewriting beat 4 changes only beat 4; v1 is kept; prompt carries the full script."""
+        job_id = _approved_job(23)
+        self.assertTrue(write_engine.run_write(job_id)['success'])
+        before = write_engine.load_script(job_id, str(_SCRIPTS_DIR))
+        res = write_engine.run_write(job_id, owner_notes='More dread.', beat_index=4)
+        self.assertTrue(res['success'], res)
+        self.assertEqual(res['version'], 2)
+        after = write_engine.load_script(job_id, str(_SCRIPTS_DIR))
+        for b0, b1 in zip(before['beats'], after['beats']):
+            if b0['index'] == 4:
+                self.assertNotEqual(b0['text'], b1['text'])
+                self.assertTrue(b1['text'].startswith('rewritten'))
+            else:
+                self.assertEqual(b0['text'], b1['text'], f"beat {b0['index']} changed")
+        self.assertEqual(after['regenerated_beat'], 4)
+        prompt = _prompt()
+        self.assertIn('REWRITE ONLY BEAT 4', prompt)
+        self.assertIn('[BEAT 3]', prompt)
+        self.assertIn('More dread.', prompt)
+        call = json.loads((_DUMP_DIR / 'call.json').read_text(encoding='utf-8'))
+        schema = json.loads(call['argv'][call['argv'].index('--json-schema') + 1])
+        self.assertEqual(schema['properties']['beats']['items']['properties']['index']['enum'], [4])
+        self.assertTrue((_SCRIPTS_DIR / f'{job_id}_script_v1.json').exists())
+        self.assertEqual(json.loads((_SCRIPTS_DIR / f'{job_id}_script_v1.json').read_text('utf-8'))['version'], 1)
+        r3 = write_engine.run_write(job_id, owner_notes='Again.')
+        self.assertEqual(r3['version'], 3)
+        self.assertTrue((_SCRIPTS_DIR / f'{job_id}_script_v2.json').exists())
+        self.assertNotIn('rewritten', (_SCRIPTS_DIR / f'{job_id}_narration.txt').read_text(encoding='utf-8'),
+                         'a full rewrite replaces the single-beat text')
+
+    def test_write_needs_approved_blueprint(self) -> None:
+        """Writing before the blueprint is approved is refused without changing the status."""
+        kept = _fresh_batch(24)
+        job_id = idea_engine.pick_premise(kept[0]['id'])['job_id']
+        blueprint_engine.run_blueprint(job_id)
+        res = write_engine.run_write(job_id)
+        self.assertFalse(res['success'])
+        self.assertEqual(get_job(job_id)['status'], 'blueprint_review')
+
+    def test_approve_blueprint_starts_writer_and_review_page(self) -> None:
+        """Approve blueprint (API) → writer runs → script page → edit + approve script."""
+        kept = _fresh_batch(25)
+        job_id = idea_engine.pick_premise(kept[0]['id'])['job_id']
+        self.assertTrue(blueprint_engine.run_blueprint(job_id)['success'])
+        os.environ['FAKE_SLEEP'] = '1'
+        r = self.client.post(f'/api/blueprint/{job_id}/approve',
+                             json={'title_index': 1, 'thumbnail_index': 0,
+                                   'opening_text': 'The dryer dryer was still turning when I came in.'})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertTrue(r.get_json()['write_started'])
+        self.assertEqual(self.client.get(f'/api/script/{job_id}/status').get_json()['status'], 'running')
+        self.assertIn('Writing the script', self.client.get(f'/jobs/{job_id}').get_data(as_text=True))
+        _wait_blueprints()
+        self.assertEqual(get_job(job_id)['status'], 'script_review')
+        self.assertIn('The dryer dryer was still turning', _prompt(), 'edited opening is what the writer gets')
+        self.assertIn('Title: Unit Six Runs Past Close', _prompt())
+
+        page = self.client.get(f'/jobs/{job_id}').get_data(as_text=True)
+        self.assertIn('View approved blueprint', page)
+        self.assertIn('class="inp leading-relaxed sc-text" data-index="10"', page)
+        self.assertIn('150 / 150 w', page)
+        self.assertIn('Estimated duration', page)
+        self.assertNotIn('Approve blueprint', page)
+        ro = self.client.get(f'/jobs/{job_id}?view=blueprint').get_data(as_text=True)
+        self.assertIn('read-only', ro)
+        self.assertIn('Back to script', ro)
+        self.assertNotIn('id="bp-approve-btn"', ro)
+        self.assertNotIn('Regenerate blueprint', ro)
+
+        script = write_engine.load_script(job_id, str(_SCRIPTS_DIR))
+        edits = [{'index': b['index'], 'text': b['text']} for b in script['beats']]
+        edits[1]['text'] = 'An edited second beat.'
+        r = self.client.post(f'/api/script/{job_id}/approve', json={'beats': edits})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(get_job(job_id)['status'], 'script_approved')
+        saved = write_engine.load_script(job_id, str(_SCRIPTS_DIR))
+        self.assertEqual(saved['approved']['edited_beats'], [2])
+        self.assertTrue(any('Beat 2 is 4 words' in w for w in saved['checks']['warnings']))
+        self.assertIn('An edited second beat.',
+                      (_SCRIPTS_DIR / f'{job_id}_narration.txt').read_text(encoding='utf-8'))
+
+        # Single-beat rewrite through the API keeps the others.
+        r = self.client.post(f'/api/script/{job_id}/regenerate', json={'notes': 'x', 'beat': 5})
+        self.assertEqual(r.status_code, 202, r.get_json())
+        _wait_blueprints()
+        after = write_engine.load_script(job_id, str(_SCRIPTS_DIR))
+        self.assertEqual(after['beats'][1]['text'], 'An edited second beat.')
+        self.assertTrue(after['beats'][4]['text'].startswith('rewritten'))
+        self.assertEqual(get_job(job_id)['status'], 'script_review')
+
+    def test_write_usage_limit(self) -> None:
+        """A usage-limit write shows the subscription message; job returns to blueprint_approved."""
+        job_id = _approved_job(26)
+        os.environ['FAKE_MODE'] = 'limit'
+        self.assertEqual(self.client.post(f'/api/script/{job_id}/regenerate', json={}).status_code, 202)
+        _wait_blueprints()
+        st = self.client.get(f'/api/script/{job_id}/status').get_json()
+        self.assertEqual((st['status'], st['error_type']), ('failed', 'usage_limit'))
+        self.assertEqual(get_job(job_id)['status'], 'blueprint_approved')
+        self.assertEqual(get_job(job_id)['error_module'], 'write_engine')
+        page = self.client.get(f'/jobs/{job_id}').get_data(as_text=True)
+        self.assertIn('Subscription limit hit', page)
+        self.assertIn('Write script', page)
+        call = json.loads((_DUMP_DIR / 'call.json').read_text(encoding='utf-8'))
+        self.assertEqual(call['argv'][call['argv'].index('--model') + 1], 'opus')
 
 
 if __name__ == '__main__':

@@ -1,0 +1,229 @@
+{# Horror job — Prompt 3 script review. Included by horror_blueprint.html once the blueprint is approved. #}
+{% set sc = hb.script %}
+{% set sst = sc.state %}
+{% set sw = sc.wrapper %}
+{% macro mmss(sec) -%}{{ '%d:%02d'|format((sec or 0) // 60, (sec or 0) % 60) }}{%- endmacro %}
+
+<div class="flex items-center justify-between mb-4">
+    <div class="text-xs" style="color:var(--muted)">
+        Script for <span class="text-slate-200">{{ (hb.approved or {}).title or job.topic }}</span>
+        · blueprint v{{ hb.wrapper.version if hb.wrapper else '?' }}
+    </div>
+    <a href="/jobs/{{ job.id }}?view=blueprint" class="text-xs text-blue-400 hover:underline">View approved blueprint &rarr;</a>
+</div>
+
+<!-- Run status -->
+<div id="sc-running" class="card rounded-lg p-4 mb-5 {% if sst.status != 'running' %}hidden{% endif %}"
+     style="border-left:3px solid #3b82f6">
+    <div class="flex items-center gap-2 text-sm text-blue-300">
+        <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M22 12a10 10 0 00-10-10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        <span><span id="sc-what">{% if sst.beat %}Rewriting beat {{ sst.beat }}{% else %}Writing the script{% endif %}</span>
+            (Opus, high effort — usually 3–8 minutes)… <span id="sc-elapsed" class="font-mono">{{ sst.elapsed|int }}s</span></span>
+    </div>
+</div>
+<div id="sc-error" class="mb-5 px-4 py-3 rounded-lg text-sm
+     {% if sst.status in ('failed', 'interrupted') %}{% if sst.error_type == 'usage_limit' %}bg-amber-950 text-amber-300 border border-amber-800{% else %}bg-red-950 text-red-300 border border-red-800{% endif %}{% else %}hidden{% endif %}">
+    {% if sst.status in ('failed', 'interrupted') %}
+    <div class="font-medium">{{ sst.message }}</div>
+    {% if sst.error and sst.error_type != 'usage_limit' %}<div class="text-xs mt-1 opacity-75 font-mono">{{ sst.error }}</div>{% endif %}
+    {% endif %}
+</div>
+
+{% if not sw %}
+{% if sst.status != 'running' %}
+<div class="card rounded-lg p-8 mb-5 text-center">
+    <p class="text-sm text-slate-300 mb-1">No script yet.</p>
+    <p class="text-xs mb-4" style="color:var(--muted)">Prompt 3 writes the full narration from the approved blueprint.</p>
+    {% if job.status != 'archived' %}
+    <button type="button" id="sc-write-btn" class="btn btn-primary" onclick="scRegenerate('', null)">Write script</button>
+    {% endif %}
+</div>
+{% endif %}
+{% else %}
+
+<!-- Header: totals + checks -->
+<div class="card rounded-lg p-5 mb-5" style="{% if sc.approved %}border-left:3px solid #22c55e{% endif %}">
+    <div class="flex items-center justify-between mb-3">
+        <h2 class="font-semibold text-white text-sm">
+            Script <span class="badge badge-purple ml-1">v{{ sw.version }}</span>
+            {% if sc.approved %}<span class="badge badge-green ml-1">approved</span>{% endif %}
+            {% if sw.regenerated_beat %}<span class="badge badge-gray ml-1">beat {{ sw.regenerated_beat }} rewritten</span>{% endif %}
+        </h2>
+        <span class="text-xs font-mono" style="color:var(--muted)">
+            {{ sw.model }}/{{ sw.effort }} · {{ sw.duration_seconds }}s · {{ (sw.created_at or '')[:16]|replace('T', ' ') }}
+        </span>
+    </div>
+    <div class="grid grid-cols-3 gap-4">
+        <div>
+            <p class="font-semibold text-slate-400 uppercase tracking-wider mb-1" style="font-size:10px">Words</p>
+            <p class="text-lg font-mono {% if sc.stats.total_ok %}text-green-400{% else %}text-amber-400{% endif %}">
+                <span id="sc-total">{{ '{:,}'.format(sc.stats.total_words or 0) }}</span>
+                <span class="text-sm text-slate-400">/ {{ '{:,}'.format(sc.stats.word_target or 0) }}</span>
+                <span class="text-xs">({{ '%+.1f'|format(sc.stats.total_diff_pct or 0) }}%)</span>
+            </p>
+        </div>
+        <div>
+            <p class="font-semibold text-slate-400 uppercase tracking-wider mb-1" style="font-size:10px">Estimated duration</p>
+            <p class="text-lg font-mono text-slate-200"><span id="sc-duration">{{ mmss(sc.stats.est_seconds) }}</span>
+                <span class="text-xs text-slate-400">at {{ sc.target_wpm }} wpm</span></p>
+        </div>
+        <div>
+            <p class="font-semibold text-slate-400 uppercase tracking-wider mb-1" style="font-size:10px">Fixed text</p>
+            <p class="text-xs mt-1">
+                <span class="badge {% if sc.stats.opening_ok %}badge-green{% else %}badge-amber{% endif %}">opening {% if sc.stats.opening_ok %}verbatim{% else %}changed{% endif %}</span>
+                <span class="badge {% if sc.stats.final_ok %}badge-green{% else %}badge-amber{% endif %}">final line {% if sc.stats.final_ok %}verbatim{% else %}changed{% endif %}</span>
+            </p>
+        </div>
+    </div>
+    {% if sc.warnings %}
+    <div class="px-4 py-3 rounded-lg text-sm mt-4 bg-amber-950 text-amber-300 border border-amber-800">
+        <div class="font-medium mb-1">{{ sc.warnings|length }} check{% if sc.warnings|length != 1 %}s{% endif %} failed</div>
+        <ul class="list-disc list-inside text-xs space-y-0.5">
+            {% for w in sc.warnings %}<li>{{ w }}</li>{% endfor %}
+        </ul>
+    </div>
+    {% else %}
+    <p class="text-xs text-green-400 mt-4">All checks passed.</p>
+    {% endif %}
+    {% if sc.approved %}
+    <p class="text-xs text-green-400 mt-3">Approved {{ (sc.approved.approved_at or '')[:16]|replace('T', ' ') }}{% if sc.approved.edited_beats %} · edited beats: {{ sc.approved.edited_beats|join(', ') }}{% endif %}</p>
+    {% endif %}
+</div>
+
+<!-- Beats -->
+<div class="space-y-4 mb-5">
+    {% for b in sc.beats %}
+    {% set c = b.check or {} %}
+    <div class="card rounded-lg p-5" id="sc-beat-{{ b.index }}">
+        <div class="flex items-center justify-between mb-2 gap-3">
+            <div class="flex items-center gap-2 min-w-0">
+                <span class="text-xs font-mono" style="color:var(--muted)">{{ b.index }}</span>
+                <span class="text-white font-semibold text-sm">{{ b.label }}</span>
+            </div>
+            <div class="flex items-center gap-2 flex-shrink-0">
+                <span class="badge {% if c.ok %}badge-green{% else %}badge-amber{% endif %} sc-count" data-budget="{{ b.word_budget }}">
+                    {{ c.words }} / {{ b.word_budget }} w
+                </span>
+                <button type="button" class="btn btn-ghost text-xs" style="padding:2px 8px"
+                        onclick="document.getElementById('sc-beatregen-{{ b.index }}').classList.toggle('hidden')">Rewrite beat</button>
+            </div>
+        </div>
+        <textarea class="inp leading-relaxed sc-text" data-index="{{ b.index }}"
+                  rows="{{ [4, ((b.text|length) // 95) + (b.text.count('\n') // 2) + 2]|max }}"
+                  oninput="scCount(this)">{{ b.text }}</textarea>
+        <div id="sc-beatregen-{{ b.index }}" class="hidden mt-2 flex items-start gap-2">
+            <textarea id="sc-beatnotes-{{ b.index }}" class="inp" rows="2"
+                      placeholder="What to change in beat {{ b.index }} only (neighbouring beats stay as they are)"></textarea>
+            <button type="button" class="btn btn-ghost sc-busy flex-shrink-0"
+                    onclick="scRegenerate(document.getElementById('sc-beatnotes-{{ b.index }}').value, {{ b.index }})">Rewrite beat {{ b.index }}</button>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+<div class="card rounded-lg p-5 mb-5">
+    <div class="flex items-center gap-3">
+        <button type="button" id="sc-approve-btn" class="btn btn-success sc-busy" onclick="scApprove()">
+            {% if sc.approved %}Save approval again{% else %}Approve script{% endif %}
+        </button>
+        <span class="text-xs" style="color:var(--muted)">Saves your edits and rewrites {{ job.id }}_narration.txt.</span>
+    </div>
+</div>
+{% endif %}
+
+<!-- Regenerate all -->
+{% if job.status != 'archived' and (sw or sst.status in ('failed', 'interrupted')) %}
+<div class="card rounded-lg p-5 mb-5">
+    <div class="flex items-center justify-between mb-2">
+        <h2 class="font-semibold text-white text-sm">Regenerate all</h2>
+        {% if sc.versions %}
+        <span class="text-xs" style="color:var(--muted)">Earlier versions kept: {{ sc.versions|join(', ') }}</span>
+        {% endif %}
+    </div>
+    <textarea id="sc-notes" class="inp mb-3" rows="3"
+              placeholder="Notes for the next version, e.g. less jargon in beat 2, make the ending quieter"></textarea>
+    <button type="button" id="sc-regen-btn" class="btn btn-ghost sc-busy" onclick="scRegenerate(document.getElementById('sc-notes').value, null)">
+        Regenerate whole script
+    </button>
+</div>
+{% endif %}
+
+<script>
+(function () {
+    const JOB = {{ job.id|tojson }};
+    const TOL = {{ sc.beat_tolerance|tojson }};
+    const WPM = {{ sc.target_wpm|tojson }};
+    let timer = null;
+
+    function words(t) { return t.split(/\s+/).filter(w => /[A-Za-z0-9]/.test(w)).length; }
+
+    window.scCount = function (el) {
+        const badge = el.closest('.card').querySelector('.sc-count');
+        const budget = parseInt(badge.dataset.budget, 10) || 0;
+        const n = words(el.value);
+        const ok = budget && Math.abs(n - budget) / budget <= TOL;
+        badge.textContent = `${n} / ${budget} w`;
+        badge.className = 'badge sc-count ' + (ok ? 'badge-green' : 'badge-amber');
+        let total = 0;
+        document.querySelectorAll('.sc-text').forEach(t => total += words(t.value));
+        const tot = document.getElementById('sc-total');
+        if (tot) tot.textContent = total.toLocaleString();
+        const dur = document.getElementById('sc-duration');
+        if (dur) { const s = Math.round(total / WPM * 60); dur.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+    };
+
+    async function postJson(url, body) {
+        const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                      body: JSON.stringify(body || {})});
+        let data = {};
+        try { data = await res.json(); } catch (e) {}
+        return {ok: res.ok, status: res.status, data};
+    }
+
+    function setBusy(busy) {
+        document.querySelectorAll('.sc-busy, #sc-write-btn').forEach(b => {
+            b.disabled = busy; b.style.opacity = busy ? '.5' : ''; b.style.cursor = busy ? 'not-allowed' : '';
+        });
+    }
+
+    function showError(msg) {
+        const box = document.getElementById('sc-error');
+        box.className = 'mb-5 px-4 py-3 rounded-lg text-sm bg-red-950 text-red-300 border border-red-800';
+        box.textContent = msg;
+    }
+
+    async function poll() {
+        let st;
+        try { st = await (await fetch(`/api/script/${JOB}/status`)).json(); } catch (e) { return; }
+        if (st.status === 'running') {
+            document.getElementById('sc-running').classList.remove('hidden');
+            document.getElementById('sc-elapsed').textContent = Math.round(st.elapsed || 0) + 's';
+            setBusy(true);
+            clearTimeout(timer);
+            timer = setTimeout(poll, 2000);
+            return;
+        }
+        location.reload();
+    }
+
+    window.scRegenerate = async function (notes, beat) {
+        const r = await postJson(`/api/script/${JOB}/regenerate`, {notes: notes || '', beat: beat});
+        if (!r.ok) { showError(r.data.error || 'Could not start'); return; }
+        document.getElementById('sc-error').classList.add('hidden');
+        document.getElementById('sc-what').textContent = beat ? `Rewriting beat ${beat}` : 'Writing the script';
+        document.getElementById('sc-running').classList.remove('hidden');
+        setBusy(true);
+        timer = setTimeout(poll, 1000);
+    };
+
+    window.scApprove = async function () {
+        const beats = [];
+        document.querySelectorAll('.sc-text').forEach(t => beats.push({index: parseInt(t.dataset.index, 10), text: t.value}));
+        const r = await postJson(`/api/script/${JOB}/approve`, {beats});
+        if (!r.ok) { alert(r.data.error || 'Could not approve'); return; }
+        location.reload();
+    };
+
+    {% if sst.status == 'running' %}setBusy(true); timer = setTimeout(poll, 2000);{% endif %}
+})();
+</script>
