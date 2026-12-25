@@ -41,7 +41,7 @@ This story will be heard, not read. A listener cannot scroll back, so:
 Write the literal first {opening_words_min}–{opening_words_max} words of narration in full, in the narrator's voice, ready to be read aloud. It must start mid-situation as described above and use the narrator's speech habits.
 
 == NARRATOR ==
-Name, age, job, and 2–3 concrete speech habits (for example: understates things, counts out loud, corrects themself, uses trade jargon, short sentences when scared). The habits must show up in the opening text.
+Name, age, gender (male, female, or unspecified if the story never makes it clear — it decides which voice reads the narration), job, and 2–3 concrete speech habits (for example: understates things, counts out loud, corrects themself, uses trade jargon, short sentences when scared). The habits must show up in the opening text.
 
 == RULES ==
 - Entirely original. No real people, real brands or companies, real crimes or real disasters.

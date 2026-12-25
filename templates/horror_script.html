@@ -2,6 +2,8 @@
 {% set sc = hb.script %}
 {% set sst = sc.state %}
 {% set sw = sc.wrapper %}
+{# Once voicing has started the text can still be corrected, but Claude rewrites are hidden. #}
+{% set voicing_stage = hb.voice and hb.voice.stage %}
 {% macro mmss(sec) -%}{{ '%d:%02d'|format((sec or 0) // 60, (sec or 0) % 60) }}{%- endmacro %}
 
 <div class="flex items-center justify-between mb-4">
@@ -104,8 +106,10 @@
                 <span class="badge {% if c.ok %}badge-green{% else %}badge-amber{% endif %} sc-count" data-budget="{{ b.word_budget }}">
                     {{ c.words }} / {{ b.word_budget }} w
                 </span>
+                {% if not voicing_stage %}
                 <button type="button" class="btn btn-ghost text-xs" style="padding:2px 8px"
                         onclick="document.getElementById('sc-beatregen-{{ b.index }}').classList.toggle('hidden')">Rewrite beat</button>
+                {% endif %}
             </div>
         </div>
         <textarea class="inp leading-relaxed sc-text" data-index="{{ b.index }}"
@@ -123,16 +127,17 @@
 
 <div class="card rounded-lg p-5 mb-5">
     <div class="flex items-center gap-3">
-        <button type="button" id="sc-approve-btn" class="btn btn-success sc-busy" onclick="scApprove()">
-            {% if sc.approved %}Save approval again{% else %}Approve script{% endif %}
+        <button type="button" id="sc-approve-btn" class="btn btn-success sc-busy" onclick="scApprove()"
+                {% if job.status == 'voicing' %}disabled style="opacity:.5;cursor:not-allowed"{% endif %}>
+            {% if voicing_stage %}Save script edits{% elif sc.approved %}Save approval again{% else %}Approve script{% endif %}
         </button>
-        <span class="text-xs" style="color:var(--muted)">Saves your edits and rewrites {{ job.id }}_narration.txt.</span>
+        <span class="text-xs" style="color:var(--muted)">Saves your edits and rewrites {{ job.id }}_narration.txt.{% if hb.voice and hb.voice.data %} Beats you change will need re-voicing.{% endif %}</span>
     </div>
 </div>
 {% endif %}
 
 <!-- Regenerate all -->
-{% if job.status != 'archived' and (sw or sst.status in ('failed', 'interrupted')) %}
+{% if job.status != 'archived' and not voicing_stage and (sw or sst.status in ('failed', 'interrupted')) %}
 <div class="card rounded-lg p-5 mb-5">
     <div class="flex items-center justify-between mb-2">
         <h2 class="font-semibold text-white text-sm">Regenerate all</h2>

@@ -32,6 +32,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -283,6 +284,66 @@ def _tts_openai(
 # Kokoro provider (local, CPU)
 # ---------------------------------------------------------------------------
 
+KOKORO_REPO = 'hexgrad/Kokoro-82M'
+KOKORO_SAMPLE_RATE = 24000
+
+# Voice packs shipped with Kokoro-82M v1.0. Id = <accent><gender>_<name>.
+KOKORO_VOICES = (
+    'af_heart', 'af_alloy', 'af_aoede', 'af_bella', 'af_jessica', 'af_kore', 'af_nicole',
+    'af_nova', 'af_river', 'af_sarah', 'af_sky',
+    'am_adam', 'am_echo', 'am_eric', 'am_fenrir', 'am_liam', 'am_michael', 'am_onyx',
+    'am_puck', 'am_santa',
+    'bf_alice', 'bf_emma', 'bf_isabella', 'bf_lily',
+    'bm_daniel', 'bm_fable', 'bm_george', 'bm_lewis',
+    'ef_dora', 'em_alex', 'em_santa', 'ff_siwis',
+    'hf_alpha', 'hf_beta', 'hm_omega', 'hm_psi', 'if_sara', 'im_nicola',
+    'jf_alpha', 'jf_gongitsune', 'jf_nezumi', 'jf_tebukuro', 'jm_kumo',
+    'pf_dora', 'pm_alex', 'pm_santa',
+    'zf_xiaobei', 'zf_xiaoni', 'zf_xiaoxiao', 'zf_xiaoyi',
+    'zm_yunjian', 'zm_yunxi', 'zm_yunxia', 'zm_yunyang',
+)
+
+_kokoro_lock = threading.Lock()   # one synthesis at a time (shared model, CPU bound)
+_kokoro_pipelines: dict = {}      # lang_code -> KPipeline (all share one model)
+
+
+def kokoro_synthesize(text: str, voice: str, speed: float = 1.0, lang_code: str = 'a'):
+    """
+    Synthesise English text with Kokoro and return raw audio samples.
+
+    The model is loaded once per process and reused by every later call.
+
+    Args:
+        text (str):      Text to speak.
+        voice (str):     Kokoro voice id e.g. 'am_michael'.
+        speed (float):   Speaking speed (1.0 = the voice's natural pace).
+        lang_code (str): 'a' American or 'b' British pronunciation rules.
+
+    Returns:
+        numpy.ndarray: Mono float32 samples at KOKORO_SAMPLE_RATE.
+
+    Raises:
+        ValueError: If Kokoro produced no audio.
+    """
+    import numpy as np
+    from kokoro import KPipeline  # deferred — optional dependency
+
+    with _kokoro_lock:
+        pipeline = _kokoro_pipelines.get(lang_code)
+        if pipeline is None:
+            t0 = time.time()
+            shared = next((p.model for p in _kokoro_pipelines.values()), True)
+            pipeline = KPipeline(lang_code=lang_code, repo_id=KOKORO_REPO, model=shared)
+            _kokoro_pipelines[lang_code] = pipeline
+            logger.info(f"Kokoro loaded (lang '{lang_code}') in {time.time() - t0:.1f}s")
+        segments = [np.asarray(audio, dtype=np.float32)
+                    for _, _, audio in pipeline(text, voice=voice, speed=speed)
+                    if audio is not None]
+    if not segments:
+        raise ValueError('Kokoro produced no audio')
+    return np.concatenate(segments)
+
+
 def _tts_kokoro(
     text: str,
     chunk_label: str,
@@ -294,8 +355,6 @@ def _tts_kokoro(
     Requires: pip install kokoro soundfile
     Kokoro generates audio as numpy arrays at 24 kHz; pydub converts to MP3.
     """
-    import numpy as np
-    from kokoro import KPipeline  # deferred — optional dependency
     import soundfile as sf
     from pydub import AudioSegment
 
@@ -318,22 +377,11 @@ def _tts_kokoro(
     t0 = time.time()
 
     # lang_code='a' = American English
-    pipeline = KPipeline(lang_code='a')
-    segments = []
-    sample_rate = 24000
-
-    for _, _, audio in pipeline(text, voice=voice, speed=speed):
-        if audio is not None:
-            segments.append(audio)
-
-    if not segments:
-        raise ValueError(f"Kokoro produced no audio for chunk '{chunk_label}'")
-
-    combined = np.concatenate(segments)
+    combined = kokoro_synthesize(text, voice, speed, lang_code='a')
 
     # Write PCM to an in-memory WAV buffer, then re-encode as MP3 via pydub
     wav_buf = io.BytesIO()
-    sf.write(wav_buf, combined, sample_rate, format='WAV', subtype='PCM_16')
+    sf.write(wav_buf, combined, KOKORO_SAMPLE_RATE, format='WAV', subtype='PCM_16')
     wav_buf.seek(0)
 
     segment = AudioSegment.from_wav(wav_buf)

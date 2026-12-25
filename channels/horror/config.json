@@ -8,7 +8,33 @@
   },
   "voice": {
     "provider": "kokoro",
-    "target_wpm": 150
+    "target_wpm": 150,
+    "favourites": [
+      {"id": "af_heart",   "label": "Heart",   "gender": "f"},
+      {"id": "af_bella",   "label": "Bella",   "gender": "f"},
+      {"id": "af_nicole",  "label": "Nicole",  "gender": "f"},
+      {"id": "am_michael", "label": "Michael", "gender": "m"},
+      {"id": "am_onyx",    "label": "Onyx",    "gender": "m"},
+      {"id": "bm_george",  "label": "George",  "gender": "m"}
+    ],
+    "default_speed": 1.0,
+    "speed_min": 0.8,
+    "speed_max": 1.2,
+    "pause_paragraph_seconds": 0.5,
+    "pause_paragraph_max_seconds": 2.0,
+    "pause_beat_seconds": 1.2,
+    "pause_beat_max_seconds": 4.0,
+    "pronunciations": {"Merritt": "Merrit"},
+    "output_dir": "output/audio",
+    "trim_silence_db": -50,
+    "trim_pad_ms": 50,
+    "output_sample_rate": 48000,
+    "mp3_bitrate": "192k",
+    "loudness_lufs": -16,
+    "loudness_true_peak_db": -1.5,
+    "loudness_range": 11,
+    "min_duration_warning_seconds": 480,
+    "max_duration_warning_seconds": 900
   },
   "headless": {
     "claude_bin": "claude",

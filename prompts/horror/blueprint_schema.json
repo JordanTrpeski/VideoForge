@@ -17,10 +17,11 @@
     "promise": {"type": "string", "minLength": 1, "description": "One sentence: what the viewer is promised."},
     "narrator": {
       "type": "object", "additionalProperties": false,
-      "required": ["name", "age", "job", "voice_notes"],
+      "required": ["name", "age", "gender", "job", "voice_notes"],
       "properties": {
         "name": {"type": "string", "minLength": 1},
         "age": {"type": "integer", "minimum": 18, "maximum": 99},
+        "gender": {"type": "string", "enum": ["male", "female", "unspecified"], "description": "Used to pick the narration voice."},
         "job": {"type": "string", "minLength": 1},
         "voice_notes": {
           "type": "array", "minItems": 2, "maxItems": 3,

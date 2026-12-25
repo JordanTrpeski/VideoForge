@@ -55,6 +55,9 @@ logger = setup_logger('write_engine')
 STATUS_WRITING = 'writing'
 STATUS_REVIEW = 'script_review'
 STATUS_APPROVED = 'script_approved'
+# Statuses whose script text may be edited and re-approved. Editing after voicing sends the
+# job back to script_approved; the narration then flags the beats that need re-voicing.
+EDITABLE = (STATUS_REVIEW, STATUS_APPROVED, 'voice_review', 'voice_approved')
 # Statuses a write run may start from.
 STARTABLE = (blueprint_engine.STATUS_APPROVED, STATUS_REVIEW, STATUS_APPROVED, STATUS_WRITING)
 
@@ -590,7 +593,7 @@ def approve_script(job_id: str, edits: list[dict], config: Optional[dict] = None
     job = get_job(job_id)
     if not job or job.get('mode') != 'horror':
         return {'success': False, 'error': f'Job {job_id} is not a horror job'}
-    if job['status'] not in (STATUS_REVIEW, STATUS_APPROVED):
+    if job['status'] not in EDITABLE:
         return {'success': False, 'error': f"Job {job_id} is '{job['status']}', not ready for approval"}
     config = config or load_channel_config(job.get('channel_id') or 'horror')
     out_dir = _output_dir(config)

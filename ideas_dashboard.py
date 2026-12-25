@@ -41,6 +41,7 @@ from database import get_channels, get_job
 from modules import blueprint_engine, idea_engine, write_engine
 from utils.config_loader import load_channel_config
 from utils.logger import setup_logger
+from voice_dashboard import VOICE_STAGE_STATUSES, voice_context
 
 logger = setup_logger('ideas_dashboard')
 
@@ -413,7 +414,8 @@ def blueprint_context(job: dict, view: Optional[str] = None) -> dict:
 
     Returns:
         dict: wrapper, bp, stats, warnings, versions, premise, state, approved, config
-              limits, script_stage, readonly, script (script review context).
+              limits, script_stage, readonly, script (script review context), voice
+              (narration context, from script_approved onward).
     """
     config = load_channel_config(job.get('channel_id') or 'horror')
     out_dir = config.get('blueprint', {}).get('output_dir', 'output/scripts')
@@ -443,6 +445,7 @@ def blueprint_context(job: dict, view: Optional[str] = None) -> dict:
         'view': 'blueprint' if view == 'blueprint' else 'script',
         'readonly': job.get('status') in SCRIPT_STAGE_STATUSES,
         'script': script_context(job, config) if job.get('status') in SCRIPT_STAGE_STATUSES else None,
+        'voice': voice_context(job, config),
     }
 
 
@@ -491,7 +494,7 @@ _write_lock = threading.Lock()
 _write_states: dict = {}   # job_id -> {status, started_at, finished_at, error, error_type, message, version, beat}
 
 SCRIPT_STAGE_STATUSES = (blueprint_engine.STATUS_APPROVED, write_engine.STATUS_WRITING,
-                         write_engine.STATUS_REVIEW, write_engine.STATUS_APPROVED)
+                         write_engine.STATUS_REVIEW, *VOICE_STAGE_STATUSES)
 
 
 def get_write_state(job_id: str) -> dict:

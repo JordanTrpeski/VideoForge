@@ -47,6 +47,7 @@ from utils.config_loader import get_default_channel, load_channel_config
 from utils.logger import log_dir, setup_logger
 from webhook import webhook_bp
 from ideas_dashboard import ideas_bp
+from voice_dashboard import voice_bp
 
 app = Flask(__name__)
 _flask_secret = os.getenv('FLASK_SECRET_KEY', '')
@@ -113,6 +114,8 @@ def _parse_alert_angles(alerts: list) -> list:
 app.register_blueprint(webhook_bp)
 # Horror premise ideation page (/ideas, /api/ideas/*)
 app.register_blueprint(ideas_bp)
+# Horror narration: settings, preview, voice review (/api/voice/*)
+app.register_blueprint(voice_bp)
 
 
 # ---------------------------------------------------------------------------
@@ -578,6 +581,8 @@ def _status_color(status: str) -> str:
         'premise_picked': 'purple', 'blueprinting': 'blue',
         'blueprint_review': 'amber', 'blueprint_approved': 'green',
         'writing': 'blue', 'script_review': 'amber', 'script_approved': 'green',
+        # Horror stage 2 (narration)
+        'voicing': 'blue', 'voice_review': 'amber', 'voice_approved': 'green',
     }
     return mapping.get(status, 'gray')
 

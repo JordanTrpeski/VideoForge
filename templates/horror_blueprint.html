@@ -15,7 +15,15 @@
 {% endif %}
 
 {% if hb.script_stage and hb.view != 'blueprint' %}
+{% if hb.voice %}{% include 'horror_voice.html' %}{% endif %}
+{% if hb.voice and (hb.voice.data or hb.voice.stage) %}
+<details class="mb-5" id="script-details">
+    <summary class="text-sm font-semibold text-white cursor-pointer mb-4">Script</summary>
+    {% include 'horror_script.html' %}
+</details>
+{% else %}
 {% include 'horror_script.html' %}
+{% endif %}
 {% else %}
 
 {% if hb.readonly %}
@@ -132,7 +140,7 @@
     <!-- Narrator -->
     <div class="card rounded-lg p-5">
         <p class="font-semibold text-slate-400 uppercase tracking-wider mb-2" style="font-size:10px">Narrator</p>
-        <p class="text-white font-semibold">{{ bp.narrator.name }}<span class="text-slate-400 font-normal">, {{ bp.narrator.age }}</span></p>
+        <p class="text-white font-semibold">{{ bp.narrator.name }}<span class="text-slate-400 font-normal">, {{ bp.narrator.age }}{% if bp.narrator.gender and bp.narrator.gender != 'unspecified' %}, {{ bp.narrator.gender }}{% endif %}</span></p>
         <p class="text-xs text-slate-300 mb-3">{{ bp.narrator.job }}</p>
         <p class="font-semibold text-slate-400 uppercase tracking-wider mb-1" style="font-size:10px">Voice</p>
         <ul class="list-disc list-inside text-xs text-slate-300 space-y-1">

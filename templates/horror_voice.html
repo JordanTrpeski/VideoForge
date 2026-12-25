@@ -1,0 +1,202 @@
+{# Horror job — stage 2: voice settings, preview, narration review. Included by horror_blueprint.html
+   from script_approved onward. #}
+{% set vo = hb.voice %}
+{% set vst = vo.state %}
+{% set vd = vo.data %}
+{% macro mmss(sec) -%}{{ '%d:%02d'|format((sec or 0)|int // 60, (sec or 0)|int % 60) }}{%- endmacro %}
+
+<!-- Run status -->
+<div id="vo-running" class="card rounded-lg p-4 mb-5 {% if vst.status != 'running' %}hidden{% endif %}"
+     style="border-left:3px solid #3b82f6">
+    <div class="flex items-center gap-2 text-sm text-blue-300">
+        <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M22 12a10 10 0 00-10-10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        <span><span id="vo-what">{% if vst.beat %}Re-voicing beat {{ vst.beat }}{% else %}Voicing the narration{% endif %}</span>…
+            <span id="vo-progress">{% if vst.total %}{{ vst.done }} of {{ vst.total }} beats{% endif %}</span>
+            <span id="vo-elapsed" class="font-mono">{{ vst.elapsed|int }}s</span></span>
+    </div>
+</div>
+<div id="vo-error" class="mb-5 px-4 py-3 rounded-lg text-sm bg-red-950 text-red-300 border border-red-800
+     {% if vst.status not in ('failed', 'interrupted') %}hidden{% endif %}">
+    {% if vst.status in ('failed', 'interrupted') %}
+    <div class="font-medium">{{ vst.message }}</div>
+    {% if vst.error %}<div class="text-xs mt-1 opacity-75 font-mono">{{ vst.error }}</div>{% endif %}
+    {% endif %}
+</div>
+
+{% if vd %}
+<!-- Narration review -->
+<div class="card rounded-lg p-5 mb-5" id="vo-review" style="{% if vo.approved %}border-left:3px solid #22c55e{% endif %}">
+    <div class="flex items-center justify-between mb-3">
+        <h2 class="font-semibold text-white text-sm">
+            Narration <span class="badge badge-purple ml-1">v{{ vd.version }}</span>
+            {% if vo.approved %}<span class="badge badge-green ml-1">approved</span>{% endif %}
+        </h2>
+        <span class="text-xs font-mono" style="color:var(--muted)">
+            {{ vd.settings.voice }} · speed {{ vd.settings.speed }} · {{ vd.loudness.output_lufs }} LUFS · {{ (vd.created_at or '')[:16]|replace('T', ' ') }}
+        </span>
+    </div>
+    <div class="flex items-center gap-4 mb-4">
+        <span class="text-2xl font-mono {% if vo.warnings %}text-amber-400{% else %}text-green-400{% endif %}">{{ mmss(vd.total_duration_seconds) }}</span>
+        <audio controls preload="metadata" class="flex-1" src="/api/voice/{{ job.id }}/audio/narration.mp3?v={{ vo.narration_stamp }}"></audio>
+        <a class="text-xs text-blue-400 hover:underline" href="/api/voice/{{ job.id }}/audio/narration.wav?v={{ vo.narration_stamp }}" download>WAV</a>
+    </div>
+    {% if vo.warnings or vo.stale %}
+    <div class="px-4 py-3 rounded-lg text-xs mb-4 bg-amber-950 text-amber-300 border border-amber-800">
+        {% for w in vo.warnings %}<div>{{ w }}</div>{% endfor %}
+        {% if vo.stale %}<div>The script changed after voicing. Re-voice beat {{ vo.stale|join(', ') }} before approving.</div>{% endif %}
+    </div>
+    {% endif %}
+
+    <div>
+        {% for b in vd.beats %}
+        <div class="flex items-center gap-3 py-2" id="vo-beat-{{ b.index }}" style="border-top:1px solid var(--border)">
+            <span class="text-xs font-mono w-10 text-right" style="color:var(--muted)" title="Starts at">{{ mmss(b.start_seconds) }}</span>
+            <div class="flex-1 min-w-0">
+                <div class="text-sm text-slate-200 truncate">{{ b.index }}. {{ b.label }}</div>
+                <div class="text-xs" style="color:var(--muted)">
+                    {{ '%.1f'|format(b.duration_seconds) }}s{% if b.speed != vd.settings.speed %} · speed {{ b.speed }}{% endif %}
+                    {% if b.index in vo.stale %}<span class="badge badge-amber ml-1">script changed</span>{% endif %}
+                </div>
+            </div>
+            <audio controls preload="none" style="height:32px;width:230px"
+                   src="/api/voice/{{ job.id }}/audio/{{ b.file }}?v={{ vo.beat_stamps[b.index] }}"></audio>
+            <input type="number" class="inp vo-beat-speed" style="width:72px" aria-label="Speed for beat {{ b.index }}" title="Speed"
+                   min="{{ vo.limits.speed_min }}" max="{{ vo.limits.speed_max }}" step="0.05" value="{{ b.speed }}">
+            <button type="button" class="btn btn-ghost text-xs vo-busy flex-shrink-0" onclick="voBeat({{ b.index }})">Re-voice beat</button>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div class="flex items-center gap-3 mt-4">
+        {% if vo.can_approve and not vo.approved %}
+        <button type="button" id="vo-approve-btn" class="btn btn-success vo-busy" onclick="voApprove()">Approve narration</button>
+        {% elif vo.approved %}
+        <span class="text-xs text-green-400">Approved {{ (vo.approved.approved_at or '')[:16]|replace('T', ' ') }}</span>
+        {% endif %}
+        {% if vo.versions %}<span class="text-xs" style="color:var(--muted)">Earlier versions kept: {{ vo.versions|join(', ') }}</span>{% endif %}
+    </div>
+</div>
+{% endif %}
+
+<!-- Voice settings -->
+<div class="card rounded-lg p-5 mb-5" id="vo-settings">
+    <h2 class="font-semibold text-white text-sm mb-3">Voice settings</h2>
+    <div class="grid grid-cols-2 gap-5 mb-4">
+        <div>
+            <label for="vo-voice" class="block text-xs text-slate-400 mb-1">Voice</label>
+            <select id="vo-voice" class="inp">
+                <optgroup label="Favourites">
+                    {% for v in vo.catalogue.favourites %}<option value="{{ v.id }}" {% if v.id == vo.settings.voice %}selected{% endif %}>{{ v.label }}</option>{% endfor %}
+                </optgroup>
+                {% for g in vo.catalogue.others %}
+                <optgroup label="{{ g.group }}">
+                    {% for v in g.voices %}<option value="{{ v.id }}" {% if v.id == vo.settings.voice %}selected{% endif %}>{{ v.label }}</option>{% endfor %}
+                </optgroup>
+                {% endfor %}
+            </select>
+        </div>
+        {% macro slider(id, label, value, low, high, step, unit) %}
+        <div>
+            <label for="{{ id }}" class="flex justify-between text-xs text-slate-400 mb-1"><span>{{ label }}</span>
+                <span class="font-mono text-slate-200"><span id="{{ id }}-value">{{ value }}</span>{{ unit }}</span></label>
+            <input type="range" id="{{ id }}" class="w-full" min="{{ low }}" max="{{ high }}" step="{{ step }}" value="{{ value }}"
+                   oninput="document.getElementById('{{ id }}-value').textContent = this.value">
+        </div>
+        {% endmacro %}
+        {{ slider('vo-speed', 'Speed', vo.settings.speed, vo.limits.speed_min, vo.limits.speed_max, 0.05, '×') }}
+        {{ slider('vo-pause-p', 'Pause between paragraphs', vo.settings.pause_paragraph_seconds, 0, vo.limits.pause_paragraph_max_seconds, 0.1, 's') }}
+        {{ slider('vo-pause-b', 'Pause between beats', vo.settings.pause_beat_seconds, 0, vo.limits.pause_beat_max_seconds, 0.1, 's') }}
+    </div>
+    <div class="flex items-center gap-3">
+        <button type="button" id="vo-preview-btn" class="btn btn-ghost vo-busy" onclick="voPreview()">Preview</button>
+        <button type="button" id="vo-generate-btn" class="btn btn-primary vo-busy" onclick="voGenerate()">
+            {% if vd %}Regenerate all with these settings{% else %}Generate narration{% endif %}</button>
+        <span id="vo-note" class="text-xs" style="color:var(--muted)">Preview voices the first paragraph only.</span>
+    </div>
+    <audio id="vo-preview" controls class="w-full mt-4 hidden"></audio>
+</div>
+
+<script>
+(function () {
+    const JOB = {{ job.id|tojson }};
+    const HAS_NARRATION = {{ (vd is not none)|tojson }};
+    const el = id => document.getElementById(id);
+
+    const settings = () => ({voice: el('vo-voice').value, speed: el('vo-speed').value,
+        pause_paragraph_seconds: el('vo-pause-p').value, pause_beat_seconds: el('vo-pause-b').value});
+
+    async function postJson(path, body) {
+        try {
+            const res = await fetch(`/api/voice/${JOB}/${path}`, {method: 'POST',
+                headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+            return {ok: res.ok, data: await res.json()};
+        } catch (e) {
+            return {ok: false, data: {error: 'The dashboard did not answer'}};
+        }
+    }
+
+    function setBusy(busy) {
+        document.querySelectorAll('.vo-busy').forEach(b => {
+            b.disabled = busy; b.style.opacity = busy ? '.5' : ''; b.style.cursor = busy ? 'not-allowed' : '';
+        });
+    }
+
+    function showError(msg) {
+        el('vo-error').textContent = msg;
+        el('vo-error').classList.remove('hidden');
+    }
+
+    async function poll() {
+        let st;
+        try { st = await (await fetch(`/api/voice/${JOB}/status`)).json(); }
+        catch (e) { setTimeout(poll, 4000); return; }
+        if (st.status !== 'running') { location.reload(); return; }
+        el('vo-elapsed').textContent = Math.round(st.elapsed) + 's';
+        el('vo-progress').textContent = st.total ? `${st.done} of ${st.total} beats` : '';
+        setTimeout(poll, 2000);
+    }
+
+    async function start(path, body, what) {
+        setBusy(true);
+        const r = await postJson(path, body);
+        if (!r.ok) { setBusy(false); showError(r.data.error || 'Could not start'); return; }
+        el('vo-error').classList.add('hidden');
+        el('vo-what').textContent = what;
+        el('vo-running').classList.remove('hidden');
+        el('vo-running').scrollIntoView({block: 'center'});
+        setTimeout(poll, 1000);
+    }
+
+    window.voPreview = async function () {
+        setBusy(true);
+        el('vo-note').textContent = 'Voicing the first paragraph…';
+        const r = await postJson('preview', settings());
+        setBusy(false);
+        el('vo-note').textContent = r.ok ? `Preview: ${r.data.duration_seconds}s` : '';
+        if (!r.ok) { showError(r.data.error || 'Preview failed'); return; }
+        el('vo-error').classList.add('hidden');
+        const player = el('vo-preview');
+        player.src = r.data.url;
+        player.classList.remove('hidden');
+        player.play().catch(() => {});
+    };
+
+    window.voGenerate = function () {
+        if (HAS_NARRATION && !confirm('Regenerate the whole narration? The current version is kept.')) return;
+        start('generate', settings(), 'Voicing the narration');
+    };
+
+    window.voBeat = function (beat) {
+        const speed = document.querySelector(`#vo-beat-${beat} .vo-beat-speed`).value;
+        start('beat', {beat, speed}, `Re-voicing beat ${beat}`);
+    };
+
+    window.voApprove = async function () {
+        const r = await postJson('approve');
+        if (!r.ok) { showError(r.data.error || 'Could not approve'); return; }
+        location.reload();
+    };
+
+    {% if vst.status == 'running' %}setBusy(true); setTimeout(poll, 1000);{% endif %}
+})();
+</script>

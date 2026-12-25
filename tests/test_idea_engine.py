@@ -96,7 +96,7 @@ _FAKE_PY = textwrap.dedent(r'''
             "title_options": ["The Dryer That Counts Back", "Unit Six Runs Past Close", "Nobody Empties Unit Six"],
             "thumbnail_text_options": ["IT KEPT RUNNING", "DON'T OPEN SIX", "PAST CLOSING"],
             "promise": "A night attendant learns why one dryer never stops.",
-            "narrator": {"name": "Dale", "age": 41, "job": "night attendant",
+            "narrator": {"name": "Dale", "age": 41, "gender": "male", "job": "night attendant",
                          "voice_notes": ["counts things out loud", "understates fear"]},
             "threat_bible": {"what_it_is": "Something in unit six.", "rules_or_behaviour": ["Runs past cutoff"],
                              "never_explained": ["Who loaded it"]},
@@ -172,6 +172,8 @@ def _test_config(slug: str) -> dict:
         cfg['blueprint']['output_dir'] = str(_SCRIPTS_DIR)
     if 'write' in cfg:
         cfg['write']['output_dir'] = str(_SCRIPTS_DIR)
+    if 'output_dir' in cfg.get('voice', {}):
+        cfg['voice']['output_dir'] = str(Path(_TMP) / 'audio')
     return cfg
 
 
@@ -630,7 +632,8 @@ class BlueprintTests(unittest.TestCase):
         listing = self.client.get('/jobs').get_data(as_text=True)
         for status, colour in (('premise_picked', 'purple'), ('blueprinting', 'blue'),
                                ('blueprint_review', 'amber'), ('blueprint_approved', 'green'),
-                               ('writing', 'blue'), ('script_review', 'amber'), ('script_approved', 'green')):
+                               ('writing', 'blue'), ('script_review', 'amber'), ('script_approved', 'green'),
+                               ('voicing', 'blue'), ('voice_review', 'amber'), ('voice_approved', 'green')):
             self.assertIn(f'<span class="badge badge-{colour}">{status}</span>', listing)
 
 
