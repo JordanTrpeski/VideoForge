@@ -1,0 +1,51 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["beats", "artifacts", "black_screens"],
+  "properties": {
+    "beats": {
+      "type": "array",
+      "description": "One entry per beat, same count and order.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["index", "shots"],
+        "properties": {
+          "index": {"type": "integer", "minimum": 1},
+          "shots": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["duration_s", "query", "backup_queries", "media_pref", "motion"],
+              "properties": {
+                "duration_s": {"type": "number", "minimum": 1},
+                "query": {"type": "string", "description": "2 to 6 words describing what is visible."},
+                "backup_queries": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "string"}},
+                "media_pref": {"type": "string", "enum": ["photo", "video", "any"]},
+                "motion": {"type": "string", "enum": ["zoom_in", "zoom_out", "pan_left", "pan_right", "static"]}
+              }
+            }
+          }
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "description": "Filled in by visual_plan_engine.build_schema from artifact_engine.TEMPLATES."
+    },
+    "black_screens": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["beat_index", "offset_s", "duration_s"],
+        "properties": {
+          "beat_index": {"type": "integer", "minimum": 1},
+          "offset_s": {"type": "number", "minimum": 0},
+          "duration_s": {"type": "number"}
+        }
+      }
+    }
+  }
+}

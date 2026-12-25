@@ -59,6 +59,41 @@
       "release_ms": 600
     }
   },
+  "visuals": {
+    "prompt_file": "prompts/horror/visual_plan_prompt.txt",
+    "schema_file": "prompts/horror/visual_plan_schema.json",
+    "output_dir": "output/visuals",
+    "width": 1920,
+    "height": 1080,
+    "target_shot_seconds": 17,
+    "shots_per_beat_min": 2,
+    "shots_per_beat_max": 4,
+    "min_shot_seconds": 4,
+    "artifacts": {
+      "min_total": 3,
+      "max_total": 8,
+      "min_seconds": 5,
+      "max_seconds": 20,
+      "margin_px": 100,
+      "min_font_px": 28,
+      "fonts_dir": "assets/fonts"
+    },
+    "black_screens": {"max_total": 3, "min_seconds": 1, "max_seconds": 4},
+    "stock": {
+      "provider": "pexels",
+      "cache_dir": "output/visuals/_cache",
+      "cache_days": 30,
+      "min_width": 1920,
+      "candidates_per_shot": 8,
+      "results_per_request": 15,
+      "max_pages": 4,
+      "parallel_downloads": 6,
+      "timeout_seconds": 60,
+      "max_retries": 3,
+      "backoff_seconds": 2,
+      "score_weights": {"rank": 0.35, "fit": 0.25, "length": 0.4}
+    }
+  },
   "voice": {
     "provider": "kokoro",
     "target_wpm": 150,
@@ -96,7 +131,8 @@
       "ideas":     {"model": "sonnet", "effort": "medium"},
       "blueprint": {"model": "opus",   "effort": "high"},
       "write":     {"model": "opus",   "effort": "high", "timeout_seconds": 900},
-      "edit":      {"model": "sonnet", "effort": "medium"}
+      "edit":      {"model": "sonnet", "effort": "medium"},
+      "visuals":   {"model": "sonnet", "effort": "medium"}
     }
   },
   "write": {

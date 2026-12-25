@@ -55,6 +55,8 @@ STATUS_REVIEW = 'mix_review'
 STATUS_APPROVED = 'mix_approved'
 # Statuses a mix may start from (mixing = an interrupted run).
 STARTABLE = (narration_engine.STATUS_APPROVED, STATUS_MIXING, STATUS_REVIEW, STATUS_APPROVED)
+# Later statuses from which the mix may be opened again. The storyboard then has to be fitted to the new mix.
+REOPENABLE = (STATUS_REVIEW, STATUS_APPROVED, 'storyboard_review', 'visuals_approved')
 
 SETTING_KEYS = ('ambient_volume_db', 'duck_db', 'fade_in_s', 'fade_out_s', 'lead_in_s', 'tail_s')
 
@@ -445,13 +447,13 @@ def reopen_mix(job_id: str) -> dict:
     Back to editing: the settings and the last mix files stay where they are.
 
     Args:
-        job_id: Job id in mix_review or mix_approved.
+        job_id: Job id in mix_review or later.
 
     Returns:
         dict: {"success": True} or {"success": False, "error"}
     """
     job = get_job(job_id)
-    if not job or job['status'] not in (STATUS_REVIEW, STATUS_APPROVED):
+    if not job or job['status'] not in REOPENABLE:
         return {'success': False, 'error': f'Job {job_id} has no mix to edit'}
     update_job_status(job_id, narration_engine.STATUS_APPROVED)
     logger.info(f"[JOB {job_id}] Mix back to editing")

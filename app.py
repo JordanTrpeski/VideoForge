@@ -50,6 +50,7 @@ from ideas_dashboard import ideas_bp
 from voice_dashboard import voice_bp
 from ambient_dashboard import ambient_bp
 from mix_dashboard import mix_bp
+from visuals_dashboard import visuals_bp
 
 app = Flask(__name__)
 _flask_secret = os.getenv('FLASK_SECRET_KEY', '')
@@ -124,6 +125,9 @@ app.register_blueprint(ambient_bp)
 
 # Horror audio mix: live panel, lock, review (/api/mix/*)
 app.register_blueprint(mix_bp)
+
+# Horror storyboard: plan, pictures, artifacts, review (/api/visuals/*)
+app.register_blueprint(visuals_bp)
 
 
 # ---------------------------------------------------------------------------
@@ -593,6 +597,8 @@ def _status_color(status: str) -> str:
         'voicing': 'blue', 'voice_review': 'amber', 'voice_approved': 'green',
         # Horror stage 3 (audio mix)
         'mixing': 'blue', 'mix_review': 'amber', 'mix_approved': 'green',
+        # Horror stage 4 (storyboard)
+        'visual_planning': 'blue', 'fetching': 'blue', 'storyboard_review': 'amber', 'visuals_approved': 'green',
     }
     return mapping.get(status, 'gray')
 

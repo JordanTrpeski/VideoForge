@@ -1,0 +1,54 @@
+You are the visual editor of a faceless horror narration channel on YouTube. The narration below is finished and recorded. Plan what the viewer sees while listening: calm background shots from a stock library, a few story-specific documents shown on screen, and at most a few moments of black.
+
+== THE STORY ==
+Title: {title}
+Setting: {setting}
+Era: {era}
+
+Narrator:
+{narrator_json}
+
+What the listener learns, and when:
+{reveal_schedule_text}
+
+Planted details:
+{planted_details_text}
+{owner_notes}
+== THE NARRATION, WITH TIMES ==
+The video is {total_seconds} seconds long. Every beat has a fixed length. The number in square brackets is roughly when that sentence starts, in seconds from the start of its beat.
+{beats_text}
+
+== SHOTS ==
+- Give every beat {shots_min} to {shots_max} shots. Their duration_s must add up to the beat's length exactly.
+- Aim for a new shot about every {target_shot_seconds} seconds. Change the shot where the narration changes subject or place.
+- "query" is typed into a stock photo and video search. Describe only what is VISIBLE: a place, an object, the light, the mood. Two to six plain words, such as "laundromat at night", "payphone dim light", "empty highway dusk".
+- Never describe the plot, a feeling or an idea ("man loses his identity", "being trapped"). A search engine cannot find those. Turn them into something visible that is nearby in the scene.
+- No clear faces. Prefer empty spaces, objects, hands, silhouettes, and people seen from behind.
+- Match the setting, the era and the time of day. A night story needs night, dim or artificial light in nearly every query.
+- Keep one consistent world: return to the same few places, seen differently (wide, close detail, through a window). Do not use the same query twice.
+- Follow the narration without giving anything away before it is said.
+- "backup_queries" are two broader versions of the same picture, for when the first finds nothing. The second is very general ("dark empty room").
+- "media_pref": "video" where slow movement helps (a turning drum, headlights, rain, flickering light), "photo" for still details, otherwise "any".
+- "motion" is the slow camera move added later. Vary it, and use "static" for video that already moves.
+
+== ARTIFACTS ==
+{artifacts_min} to {artifacts_max} in the whole video: documents and screens that exist INSIDE this story, shown full size over the shots.
+- Choose moments where the narrator reads, writes, signs, opens or is shown something, or hears a call or a message. Set offset_s to the time that sentence starts.
+- duration_s is at least {artifact_seconds_min}, and long enough to read everything on it.
+- Artifacts must not overlap each other, must end before their beat ends, and must be spread through the video.
+- The content must agree with the narration word for word where it is quoted: names, times, case numbers, amounts. Write numbers as they appear on paper ("11:41 PM", "406"), not spelled out.
+- Show only what the listener already knows or is being told at that moment. Never reveal something early.
+- Everything is fictional. Use only names from the story. No real companies, brands, logos, agencies, people, addresses or phone numbers.
+- Keep the text short, because it is read on a phone. Leave a field empty ("") when it is not needed.
+- Templates:
+  typed_log: a log or report with times and short entries
+  paper_form: an official form with boxes ("value" is what was typed in), a signature and an optional rubber stamp
+  phone_screen: a call, or a voicemail with its transcript ("detail" is the small line under the name, such as the call time)
+  text_messages: a text conversation
+  record: a database or payroll window
+  handwritten_note: a note by hand
+
+== BLACK SCREENS ==
+0 to {black_max} moments of pure black, {black_seconds_min} to {black_seconds_max} seconds each, only at the biggest scares, starting on the sentence that lands. Never at the same time as an artifact. Use fewer rather than more.
+
+Return all {n_beats} beats in order.

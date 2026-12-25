@@ -38,8 +38,10 @@ logger = setup_logger('voice_dashboard')
 
 voice_bp = Blueprint('voice', __name__)
 
-VOICE_STAGE_STATUSES = (*narration_engine.STARTABLE, 'mixing')   # script_approved onward
-_VOICE_DONE = (narration_engine.STATUS_APPROVED, 'mixing', 'mix_review', 'mix_approved')
+_LATER_RUNS = {'mixing': 'The mix', 'visual_planning': 'The storyboard', 'fetching': 'The storyboard'}
+VOICE_STAGE_STATUSES = (*narration_engine.STARTABLE, *_LATER_RUNS)   # script_approved onward
+_VOICE_DONE = (narration_engine.STATUS_APPROVED, 'mix_review', 'mix_approved', 'storyboard_review',
+               'visuals_approved', *_LATER_RUNS)
 
 _voice_lock = threading.Lock()
 _voice_states: dict = {}   # job_id -> {status, started_at, finished_at, error, message, beat, done, total}
@@ -166,8 +168,8 @@ def _check_job(job_id: str) -> Optional[tuple]:
         return jsonify({'success': False, 'error': f'Job {job_id} is not a horror job'}), 404
     if job['status'] not in VOICE_STAGE_STATUSES:
         return jsonify({'success': False, 'error': 'Approve the script first'}), 400
-    if job['status'] == 'mixing':
-        return jsonify({'success': False, 'error': 'The mix is being built — wait until it is done'}), 409
+    if job['status'] in _LATER_RUNS:
+        return jsonify({'success': False, 'error': f"{_LATER_RUNS[job['status']]} is being built — wait until it is done"}), 409
     if get_voice_state(job_id)['status'] == 'running':
         return jsonify({'success': False, 'error': 'A voice run is already in progress'}), 409
     return None

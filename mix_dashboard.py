@@ -39,6 +39,10 @@ logger = setup_logger('mix_dashboard')
 
 mix_bp = Blueprint('mix', __name__)
 
+_VISUALS_RUNNING = ('visual_planning', 'fetching')
+MIX_STAGE_STATUSES = tuple(dict.fromkeys((*mix_engine.STARTABLE, *mix_engine.REOPENABLE, *_VISUALS_RUNNING)))
+_MIX_DONE = (mix_engine.STATUS_APPROVED, *_VISUALS_RUNNING, 'storyboard_review', 'visuals_approved')
+
 _mix_lock = threading.Lock()
 _mix_states: dict = {}   # job_id -> {status, started_at, finished_at, error, message}
 _IDLE = {'status': 'idle', 'started_at': None, 'finished_at': None, 'error': None, 'message': None}
@@ -111,14 +115,14 @@ def mix_context(job: dict, config: dict) -> Optional[dict]:
     Returns:
         dict | None: Context, or None before the narration is approved.
     """
-    if job.get('status') not in mix_engine.STARTABLE:
+    if job.get('status') not in MIX_STAGE_STATUSES:
         return None
     paths = mix_engine.mix_paths(job['id'], config)
     narration = narration_engine.audio_paths(job['id'], config['voice']['output_dir'])
     if not narration['wav'].exists() or not narration['mp3'].exists():
         return None
     clips = ambient_engine.list_clips(config)['clips']
-    review = job['status'] in (mix_engine.STATUS_REVIEW, mix_engine.STATUS_APPROVED)
+    review = job['status'] == mix_engine.STATUS_REVIEW or job['status'] in _MIX_DONE
     return {
         'state': get_mix_state(job['id']),
         'config': config['mix'],
@@ -129,7 +133,7 @@ def mix_context(job: dict, config: dict) -> Optional[dict]:
         'suggested': ambient_engine.least_recently_used(clips),
         'data': mix_engine.load_mix(job['id'], config) if review else None,
         'review': review,
-        'approved': job['status'] == mix_engine.STATUS_APPROVED,
+        'approved': job['status'] in _MIX_DONE,
         'stamp': paths['mp3'].stat().st_mtime_ns if paths['mp3'].exists() else 0,
         'narration_stamp': narration['mp3'].stat().st_mtime_ns,
         'narration_seconds': sf.info(str(narration['wav'])).duration,
@@ -151,7 +155,9 @@ def _check_job(job_id: str) -> Optional[tuple]:
     job, _ = _load(job_id)
     if not job:
         return jsonify({'success': False, 'error': f'Job {job_id} is not a horror job'}), 404
-    if job['status'] not in mix_engine.STARTABLE:
+    if job['status'] in _VISUALS_RUNNING:
+        return jsonify({'success': False, 'error': 'The storyboard is being built — wait until it is done'}), 409
+    if job['status'] not in MIX_STAGE_STATUSES:
         return jsonify({'success': False, 'error': 'Approve the narration first'}), 400
     if get_mix_state(job_id)['status'] == 'running':
         return jsonify({'success': False, 'error': 'A mix is already being built'}), 409

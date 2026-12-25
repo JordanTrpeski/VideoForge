@@ -1,0 +1,388 @@
+{# Horror job — stage 4: storyboard run and review. Included by horror_blueprint.html from
+   mix_approved onward. #}
+{% set vs = hb.visuals %}
+{% set vst = vs.state %}
+{% set vd = vs.data %}
+
+<!-- Run status -->
+<div id="sb-running" class="card rounded-lg p-4 mb-5 {% if vst.status != 'running' %}hidden{% endif %}" style="border-left:3px solid #3b82f6">
+    <div class="flex items-center gap-2 text-sm text-blue-300">
+        <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M22 12a10 10 0 00-10-10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        <span><span id="sb-stage">{{ vst.stage or 'Planning' }}</span>… <span id="sb-progress" class="font-mono"></span> <span id="sb-elapsed" class="font-mono">{{ vst.elapsed|int }}s</span></span>
+    </div>
+</div>
+<div id="sb-error" role="alert" class="mb-5 px-4 py-3 rounded-lg text-sm
+     {% if vst.error_type == 'usage_limit' %}bg-amber-950 text-amber-300 border border-amber-800{% else %}bg-red-950 text-red-300 border border-red-800{% endif %}
+     {% if vst.status not in ('failed', 'interrupted') %}hidden{% endif %}">
+    {% if vst.status in ('failed', 'interrupted') %}
+    <div class="font-medium">{{ vst.message }}</div>
+    {% if vst.error and vst.error_type != 'usage_limit' %}<div class="text-xs mt-1 opacity-75 font-mono">{{ vst.error }}</div>{% endif %}
+    {% endif %}
+</div>
+
+{% if vd %}
+<!-- Storyboard -->
+<div class="card rounded-lg p-5 mb-5" id="sb-review" style="{% if vs.approved %}border-left:3px solid #22c55e{% endif %}">
+    <div class="flex items-center justify-between mb-1">
+        <h2 class="font-semibold text-white text-sm">Storyboard <span class="badge badge-purple ml-1">v{{ vd.version }}</span>
+            {% if vs.approved %}<span class="badge badge-green ml-1">approved</span>{% endif %}</h2>
+        <span class="text-xs font-mono" style="color:var(--muted)">{{ vd.model }}/{{ vd.effort }} · {{ vd.source.requests_used }} {{ vd.source.provider|capitalize }} searches · {{ vd.created_at[:16]|replace('T', ' ') }}</span>
+    </div>
+    <p id="sb-summary" class="text-xs text-slate-300 mb-1"></p>
+    <p class="text-xs mb-4" style="color:var(--muted)">Click a shot, an artifact or a black screen to {% if vs.approved %}look at it{% else %}change it{% endif %}.</p>
+    {% if vd.warnings %}
+    <div class="px-4 py-3 rounded-lg text-xs mb-4 bg-amber-950 text-amber-300 border border-amber-800">
+        <ul class="list-disc list-inside space-y-0.5">{% for w in vd.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    <div id="sb-timeline" class="space-y-5"></div>
+    <div class="flex items-center gap-3 mt-6">
+        {% if vs.approved %}
+        <button type="button" class="btn btn-ghost sb-busy" onclick="sbPost('open')">Back to editing</button>
+        {% else %}
+        <button type="button" id="sb-approve-btn" class="btn btn-success sb-busy" onclick="sbApprove()">Approve storyboard</button>
+        {% endif %}
+    </div>
+</div>
+
+{% if not vs.approved %}
+<div class="card rounded-lg p-5 mb-5">
+    <div class="flex items-center justify-between mb-2">
+        <h2 class="font-semibold text-white text-sm">Regenerate plan</h2>
+        {% if vs.versions %}<span class="text-xs" style="color:var(--muted)">Earlier versions kept: {{ vs.versions|join(', ') }}</span>{% endif %}
+    </div>
+    <label for="sb-notes" class="block text-xs text-slate-400 mb-1">Notes for the new plan</label>
+    <textarea id="sb-notes" class="inp mb-3" rows="3" placeholder="e.g. more shots of the empty road, no hands, show the payroll record in beat 6"></textarea>
+    <button type="button" class="btn btn-ghost sb-busy" onclick="sbRegenerate()">Regenerate plan</button>
+    <span class="text-xs ml-2" style="color:var(--muted)">Plans all shots, artifacts and black screens again.</span>
+</div>
+{% endif %}
+
+<!-- Side panel -->
+<aside id="sb-panel" class="hidden fixed top-0 right-0 h-full overflow-y-auto p-5 z-30" aria-label="Details"
+       style="width:440px;background:var(--surface);border-left:1px solid var(--border);box-shadow:-12px 0 32px rgba(0,0,0,.45)"></aside>
+
+{% elif vst.status != 'running' %}
+<div class="card rounded-lg p-5 mb-5">
+    <h2 class="font-semibold text-white text-sm mb-2">Storyboard</h2>
+    {% if vs.outdated %}
+    <p class="text-sm text-amber-300 mb-3">The mix or its narration is missing or was built again. Open the audio mix below and approve it again.</p>
+    {% endif %}
+    {% if vs.saved_version %}
+    <p class="text-sm text-slate-300 mb-3">Storyboard v{{ vs.saved_version }} was made for an earlier mix of the same narration. You can keep its pictures and artifacts; only the times are adjusted.</p>
+    <button type="button" class="btn btn-primary sb-busy mb-4" onclick="sbPost('open')">Keep storyboard v{{ vs.saved_version }}</button>
+    {% endif %}
+    {% if vs.plan_ready %}
+    <p class="text-sm text-slate-300 mb-3">The plan from the last run is saved, only the pictures are missing.</p>
+    <button type="button" class="btn btn-primary sb-busy mb-4" onclick="sbStart('', true)">Fetch pictures again</button>
+    {% endif %}
+    {% if not vs.outdated %}
+    <p class="text-xs mb-3" style="color:var(--muted)">Claude plans the shots, artifacts and black screens for the whole mix. Then the pictures are fetched from the stock library.</p>
+    <label for="sb-notes" class="block text-xs text-slate-400 mb-1">Notes (optional)</label>
+    <textarea id="sb-notes" class="inp mb-3" rows="2"></textarea>
+    <button type="button" class="btn {% if vs.saved_version or vs.plan_ready %}btn-ghost{% else %}btn-primary{% endif %} sb-busy"
+            onclick="sbStart(document.getElementById('sb-notes').value)">{% if vs.saved_version or vs.plan_ready %}Plan a new storyboard{% else %}Build storyboard{% endif %}</button>
+    {% endif %}
+</div>
+{% endif %}
+
+<script>
+(function () {
+    const JOB = {{ job.id|tojson }};
+    const el = id => document.getElementById(id);
+
+    async function post(path, body) {
+        try {
+            const res = await fetch(`/api/visuals/${JOB}/${path}`, {method: 'POST',
+                headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+            return {ok: res.ok, data: await res.json()};
+        } catch (e) {
+            return {ok: false, data: {error: 'The dashboard did not answer'}};
+        }
+    }
+    function setBusy(busy) {
+        document.querySelectorAll('.sb-busy').forEach(b => { b.disabled = busy; b.style.opacity = busy ? '.5' : ''; });
+    }
+    function showError(msg) {
+        el('sb-error').textContent = msg;
+        el('sb-error').classList.toggle('hidden', !msg);
+        if (msg) el('sb-error').scrollIntoView({block: 'center'});
+    }
+    async function poll() {
+        let st;
+        try { st = await (await fetch(`/api/visuals/${JOB}/status`)).json(); }
+        catch (e) { setTimeout(poll, 4000); return; }
+        if (st.status !== 'running') { location.reload(); return; }
+        el('sb-stage').textContent = st.stage || 'Working';
+        el('sb-progress').textContent = st.total ? `${st.done}/${st.total}` : '';
+        el('sb-elapsed').textContent = Math.round(st.elapsed) + 's';
+        setTimeout(poll, 1500);
+    }
+    window.sbPost = async function (path) {
+        setBusy(true);
+        const r = await post(path);
+        if (r.ok) { location.reload(); return; }
+        setBusy(false);
+        showError(r.data.error || 'That did not work');
+    };
+    window.sbStart = async function (notes, reuse) {
+        setBusy(true);
+        const r = await post('start', {notes: notes || '', reuse_plan: !!reuse});
+        if (!r.ok) { setBusy(false); showError(r.data.error || 'Could not start'); return; }
+        showError('');
+        el('sb-running').classList.remove('hidden');
+        el('sb-running').scrollIntoView({block: 'center'});
+        setTimeout(poll, 1000);
+    };
+    {% if vst.status == 'running' %}setBusy(true); setTimeout(poll, 1000);{% endif %}
+
+    {% if vd %}
+    let board = {{ vd|tojson }};
+    const TEMPLATES = {{ vs.templates|tojson }}, MOTIONS = {{ vs.motions|tojson }}, LIMITS = {{ vs.limits|tojson }};
+    const EDIT = {{ (not vs.approved)|tojson }};
+    let open = null;       // {type: 'shot'|'artifact'|'black'|'new-black', id}
+    let working = false;
+
+    // ── Small helpers ──
+    function h(tag, props, ...children) {
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(props || {})) {
+            if (k === 'style') node.style.cssText = v;
+            else if (k === 'class') node.className = v;
+            else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+            else if (v !== null && v !== undefined && v !== false) node.setAttribute(k, v === true ? '' : v);
+        }
+        node.append(...children.flat().filter(c => c !== null && c !== undefined && c !== false));
+        return node;
+    }
+    const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    const words = s => s.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+    const previewUrl = (key, kind) => `/api/visuals/${JOB}/preview?kind=${kind}&key=${encodeURIComponent(key)}`;
+    const safeLink = url => /^https:\/\//.test(url || '') ? url : null;
+    const isOpen = (type, id) => open && open.type === type && open.id === id;
+    const ring = on => on ? 'outline:2px solid #60a5fa;outline-offset:1px;' : '';
+
+    // ── Timeline ──
+    function draw() {
+        const longest = Math.max(...board.beats.map(b => b.duration));
+        const missing = board.shots.filter(s => s.status === 'missing').length;
+        el('sb-summary').textContent = `${mmss(board.total_duration_seconds)} · ${board.shots.length} shots`
+            + (missing ? ` (${missing} missing)` : '') + ` · ${board.artifacts.length} artifacts · ${board.black_screens.length} black screens`;
+        el('sb-timeline').replaceChildren(...board.beats.map(b => beatRow(b, longest)));
+    }
+    function beatRow(b, longest) {
+        const pct = s => (s / b.duration * 100) + '%';
+        const mark = (o, type, label, style) => h('button', {type: 'button', title: `${label}, ${o.offset_s.toFixed(1)}s into the beat, ${o.duration_s}s long`,
+            class: 'absolute truncate rounded text-left', onclick: () => show(type, o.id),
+            style: `left:${pct(o.offset_s)};width:${pct(o.duration_s)};top:0;height:22px;font-size:11px;line-height:20px;padding:0 5px;${style}${ring(isOpen(type, o.id))}`}, label);
+        const shots = board.shots.filter(s => s.beat_index === b.index);
+        return h('div', {},
+            h('div', {class: 'flex items-center justify-between mb-1.5'},
+                h('div', {class: 'text-sm'},
+                    h('span', {class: 'font-mono text-xs text-slate-400 mr-2'}, mmss(b.start)),
+                    h('span', {class: 'text-white font-semibold'}, `${b.index}. ${b.label}`),
+                    h('span', {class: 'font-mono text-xs text-slate-400 ml-2'}, b.duration.toFixed(1) + 's')),
+                EDIT && board.black_screens.length < LIMITS.black.max_total
+                    ? h('button', {type: 'button', class: 'text-xs text-blue-400 hover:underline', onclick: () => show('new-black', b.index)}, 'Add black screen') : null),
+            h('div', {style: `width:${b.duration / longest * 100}%`},
+                h('div', {class: 'relative mb-1', style: 'height:22px'},
+                    board.artifacts.filter(a => a.beat_index === b.index).map(a =>
+                        mark(a, 'artifact', TEMPLATES[a.template].label, 'background:#2e1065;color:#d8b4fe;border:1px solid #6b21a8;')),
+                    board.black_screens.filter(k => k.beat_index === b.index).map(k =>
+                        mark(k, 'black', 'Black', 'background:#000;color:#cbd5e1;border:1px solid #64748b;'))),
+                h('div', {class: 'flex', style: 'gap:2px'}, shots.map(shotTile))));
+    }
+    function shotTile(s) {
+        const picture = s.status === 'ok' ? `background:#000 url("${previewUrl(s.chosen, 'image')}") center/cover;`
+            : s.status === 'black' ? 'background:#000;border:1px solid #475569;' : 'background:#450a0a;border:1px dashed #f87171;';
+        const label = `Shot ${s.beat_index}.${s.shot_index}, ${s.duration_s.toFixed(1)}s, ${s.query}`;
+        return h('button', {type: 'button', title: label, 'aria-label': label, class: 'relative rounded overflow-hidden',
+                style: `flex:${s.duration_s} 1 0;min-width:0;height:96px;${picture}${ring(isOpen('shot', s.id))}`, onclick: () => show('shot', s.id)},
+            s.status !== 'ok' ? h('span', {class: 'text-xs ' + (s.status === 'black' ? 'text-slate-300' : 'text-red-300')}, s.status === 'black' ? 'Black' : 'Missing') : null,
+            h('span', {class: 'absolute left-0 bottom-0 right-0 flex justify-between font-mono text-slate-100',
+                       style: 'font-size:11px;padding:2px 5px;background:rgba(0,0,0,.6)'},
+                h('span', {}, s.duration_s.toFixed(1) + 's'), h('span', {}, s.media ? s.media.media : '')));
+    }
+
+    // ── Side panel ──
+    function show(type, id) { open = {type, id}; draw(); panel(); }
+    function close() { open = null; draw(); el('sb-panel').classList.add('hidden'); makeRoom(false); }
+    // The timeline gets narrower while the panel is open, so nothing is hidden behind it.
+    function makeRoom(on) { el('sb-review').style.marginRight = on && innerWidth > 1100 ? '430px' : ''; }
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && open) close(); });
+
+    function panel() {
+        const box = el('sb-panel'), sameItem = box.dataset.item === JSON.stringify(open), top = box.scrollTop;
+        const build = {shot: shotPanel, artifact: artifactPanel, black: blackPanel, 'new-black': blackPanel}[open.type];
+        box.replaceChildren(
+            h('div', {class: 'flex justify-end'}, h('button', {type: 'button', class: 'text-xs text-slate-400 hover:text-white', onclick: close}, 'Close')),
+            ...build(open.id),
+            h('div', {id: 'sb-panel-msg', role: 'alert', class: 'text-xs mt-3 text-red-300'}));
+        box.classList.remove('hidden');
+        makeRoom(true);
+        box.dataset.item = JSON.stringify(open);
+        box.scrollTop = sameItem ? top : 0;
+    }
+    const heading = (title, sub) => [h('h3', {class: 'text-white font-semibold text-sm'}, title),
+        h('p', {class: 'text-xs mb-3', style: 'color:#94a3b8'}, sub)];
+    const message = (text, bad) => { const m = el('sb-panel-msg'); m.textContent = text; m.style.color = bad ? '#fca5a5' : '#93c5fd'; };
+
+    async function save(path, body, note) {
+        if (working) return false;
+        working = true;
+        el('sb-panel').querySelectorAll('button, select, input, textarea').forEach(b => { b.disabled = true; });
+        message(note || 'Saving…');
+        const r = await post(path, body);
+        working = false;
+        if (!r.ok) {
+            el('sb-panel').querySelectorAll('button, select, input, textarea').forEach(b => { b.disabled = false; });
+            message(r.data.error || 'That did not work', true);
+            return false;
+        }
+        board = r.data.storyboard;
+        draw();
+        return true;
+    }
+
+    function shotPanel(id) {
+        const s = board.shots.find(x => x.id === id), beat = board.beats.find(b => b.index === s.beat_index);
+        const act = async (body, note) => { if (await save('shot/' + id, body, note)) panel(); };
+        const phrase = h('input', {type: 'text', class: 'inp', id: 'sb-phrase', maxlength: 100, value: s.used_query || s.query});
+        const kind = h('select', {class: 'inp', id: 'sb-kind', style: 'width:90px'}, ['any', 'photo', 'video'].map(m =>
+            h('option', {value: m, selected: m === (s.used_media || s.media_pref)}, words(m))));
+        const search = () => act({action: 'search', phrase: phrase.value, media: kind.value}, 'Searching…');
+        phrase.addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
+        const m = s.media, author = m && safeLink(m.photographer_url), page = m && safeLink(m.page_url);
+        return [
+            ...heading(`Shot ${s.beat_index}.${s.shot_index}`, `${mmss(s.start)}–${mmss(s.end)}, ${s.duration_s.toFixed(1)}s · ${beat.label}`),
+            m ? h('p', {class: 'text-xs text-slate-300 mb-3'}, `${words(m.media)} ${m.width}×${m.height}` + (m.duration_s ? `, ${m.duration_s}s` : '') + ' by ',
+                    author ? h('a', {href: author, target: '_blank', rel: 'noopener', class: 'text-blue-400 hover:underline'}, m.photographer) : m.photographer,
+                    page ? [' · ', h('a', {href: page, target: '_blank', rel: 'noopener', class: 'text-blue-400 hover:underline'}, 'Source page')] : null)
+              : h('p', {class: 'text-xs mb-3 ' + (s.status === 'black' ? 'text-slate-300' : 'text-red-300')},
+                    s.status === 'black' ? 'Marked as black. Choose a picture to undo it.' : 'Nothing was found. Search with your own phrase, or it stays black.'),
+            h('label', {for: 'sb-motion', class: 'block text-xs text-slate-400 mb-1'}, 'Motion'),
+            h('div', {class: 'flex gap-2 mb-4'},
+                h('select', {class: 'inp', id: 'sb-motion', disabled: !EDIT, onchange: e => act({action: 'motion', motion: e.target.value})},
+                    MOTIONS.map(x => h('option', {value: x, selected: x === s.motion}, words(x)))),
+                EDIT && s.status !== 'black' ? h('button', {type: 'button', class: 'btn btn-ghost flex-shrink-0', onclick: () => act({action: 'black'})}, 'Mark as black') : null),
+            EDIT ? h('label', {for: 'sb-phrase', class: 'block text-xs text-slate-400 mb-1'}, 'Search with my own phrase') : null,
+            EDIT ? h('div', {class: 'flex gap-2 mb-4'}, phrase, kind, h('button', {type: 'button', class: 'btn btn-primary flex-shrink-0', onclick: search}, 'Search')) : null,
+            h('div', {class: 'grid grid-cols-2 gap-3 mb-3'}, s.candidates.map(c => candidateCard(s, c, act))),
+            EDIT && s.candidates.length ? h('button', {type: 'button', class: 'btn btn-ghost', onclick: () => act({action: 'more'}, 'Searching…')}, 'More results') : null,
+        ];
+    }
+    function candidateCard(s, c, act) {
+        const chosen = c.key === s.chosen, elsewhere = c.here.filter(x => x !== `${s.beat_index}.${s.shot_index}`);
+        const thumb = h('div', {class: 'relative rounded overflow-hidden w-full', style: `aspect-ratio:16/9;background:#000 url("${previewUrl(c.key, 'image')}") center/cover`},
+            h('span', {class: 'badge absolute ' + (c.media === 'video' ? 'badge-blue' : 'badge-gray'), style: 'top:4px;left:4px;z-index:1'},
+                c.media === 'video' ? `Video ${c.duration_s}s` : 'Photo'),
+            chosen ? h('span', {class: 'badge badge-green absolute', style: 'top:4px;right:4px;z-index:1'}, 'Chosen') : null);
+        const card = h('button', {type: 'button', class: 'text-left rounded p-1 w-full', title: c.title, 'aria-pressed': String(chosen),
+                style: `border:1px solid ${chosen ? '#22c55e' : 'var(--border)'};background:var(--card);display:flex;flex-direction:column`,
+                onclick: () => { if (EDIT && !chosen) act({action: 'select', key: c.key}, 'Downloading the full file…'); }},
+            thumb,
+            h('div', {class: 'text-xs text-slate-300 truncate mt-1 w-full'}, c.photographer),
+            h('div', {class: 'text-xs', style: `color:${c.used.count ? '#fbbf24' : '#94a3b8'}`},
+                c.used.count ? `used ${c.used.count}× — ` + c.used.jobs.map(j => 'job ' + j).join(', ') : 'not used yet'),
+            elsewhere.length ? h('div', {class: 'text-xs', style: 'color:#fbbf24'}, 'also in shot ' + elsewhere.join(', ')) : null);
+        if (c.media === 'video') {
+            let clip = null;
+            const start = () => {
+                if (clip) return;
+                clip = h('video', {src: previewUrl(c.key, 'clip'), loop: true, playsinline: true, class: 'absolute inset-0 w-full h-full object-cover'});
+                clip.muted = true;
+                thumb.prepend(clip);
+                clip.play().catch(() => {});
+            };
+            const stop = () => { if (clip) { clip.pause(); clip.removeAttribute('src'); clip.load(); clip.remove(); clip = null; } };
+            card.addEventListener('mouseenter', start); card.addEventListener('focus', start);
+            card.addEventListener('mouseleave', stop); card.addEventListener('blur', stop);
+        }
+        return card;
+    }
+
+    function timing(offset, seconds, limits, beat) {
+        const input = (id, label, value) => h('div', {class: 'flex-1'}, h('label', {for: id, class: 'block text-xs text-slate-400 mb-1'}, label),
+            h('input', {type: 'number', step: '0.1', min: 0, id, class: 'inp', value, disabled: !EDIT}));
+        return [h('div', {class: 'flex gap-3 mb-1'}, input('sb-offset', 'Starts at (s into the beat)', offset), input('sb-seconds', 'Length (s)', seconds)),
+            h('p', {class: 'text-xs mb-3', style: 'color:#94a3b8'}, `Beat ${beat.index} is ${beat.duration.toFixed(1)}s long. Length ${limits.min_seconds} to ${limits.max_seconds}s.`)];
+    }
+    const timingValues = () => ({offset_s: el('sb-offset').value, duration_s: el('sb-seconds').value});
+
+    function field(spec, value, id) {
+        let input;
+        if (spec.kind === 'choice') input = h('select', {class: 'inp', id, disabled: !EDIT}, spec.options.map(o => h('option', {value: o, selected: o === value}, words(o))));
+        else if (spec.kind === 'long') { input = h('textarea', {class: 'inp', id, rows: 5, maxlength: spec.max, disabled: !EDIT}); input.value = value || ''; }
+        else input = h('input', {type: 'text', class: 'inp', id, maxlength: spec.max, value: value || '', disabled: !EDIT});
+        input.dataset.key = spec.key;
+        return input;
+    }
+    function rowsField(spec, rows) {
+        const list = h('div', {class: 'space-y-2'});
+        const add = row => {
+            const line = h('div', {class: 'flex gap-1.5 items-center sb-row'}, spec.columns.map(c => {
+                const input = field(c, row[c.key]);
+                input.setAttribute('aria-label', c.label); input.placeholder = c.label;
+                input.style.flex = c.kind === 'choice' || c.max <= 12 ? '0 0 82px' : '1';
+                input.style.minWidth = 0;
+                return input;
+            }), EDIT ? h('button', {type: 'button', class: 'text-xs text-slate-400 hover:text-white', 'aria-label': 'Remove row', onclick: () => line.remove()}, 'Remove') : null);
+            list.append(line);
+        };
+        rows.forEach(add);
+        list.dataset.rows = spec.key;
+        return [list, EDIT ? h('button', {type: 'button', class: 'text-xs text-blue-400 hover:underline mt-1.5',
+            onclick: () => { if (list.children.length < spec.max) add({}); else message(`At most ${spec.max} rows`, true); }}, 'Add row') : null];
+    }
+    function artifactPanel(id) {
+        const a = board.artifacts.find(x => x.id === id), beat = board.beats.find(b => b.index === a.beat_index), t = TEMPLATES[a.template];
+        const form = h('div', {id: 'sb-fields'}, t.fields.map(spec => h('div', {class: 'mb-3'},
+            h(spec.kind === 'rows' ? 'div' : 'label', {for: 'sb-f-' + spec.key, class: 'block text-xs text-slate-400 mb-1'}, spec.label),
+            spec.kind === 'rows' ? rowsField(spec, a.fields[spec.key]) : field(spec, a.fields[spec.key], 'sb-f-' + spec.key))));
+        const submit = async () => {
+            const fields = {};
+            form.querySelectorAll(':scope > div > [data-key]').forEach(i => { fields[i.dataset.key] = i.value; });
+            form.querySelectorAll('[data-rows]').forEach(list => {
+                fields[list.dataset.rows] = [...list.children].map(line =>
+                    Object.fromEntries([...line.querySelectorAll('[data-key]')].map(i => [i.dataset.key, i.value])));
+            });
+            if (await save('artifact/' + id, {fields, ...timingValues()}, 'Drawing…')) { panel(); message('Saved'); }
+        };
+        const src = `/api/visuals/${JOB}/artifact/${id}.png?v=${a.stamp}`;
+        return [
+            ...heading(t.label, `${mmss(a.start)}–${mmss(a.end)} · ${beat.label}`),
+            h('a', {href: src, target: '_blank', rel: 'noopener', title: 'Open at full size'},
+                h('img', {src, alt: t.label + ' preview', class: 'rounded w-full mb-4', style: 'aspect-ratio:16/9;background:#3b4654'})),
+            ...timing(a.offset_s, a.duration_s, LIMITS.artifact, beat), form,
+            EDIT ? h('button', {type: 'button', class: 'btn btn-primary', onclick: submit}, 'Save and redraw') : null,
+        ];
+    }
+    function blackPanel(id) {
+        const adding = open.type === 'new-black', k = adding ? null : board.black_screens.find(x => x.id === id);
+        const beat = board.beats.find(b => b.index === (adding ? id : k.beat_index));
+        const submit = async () => {
+            const known = new Set(board.black_screens.map(x => x.id));
+            if (!await save('black' + (adding ? '' : '/' + id), {beat_index: beat.index, ...timingValues()})) return;
+            show('black', adding ? board.black_screens.find(x => !known.has(x.id)).id : id);
+            message('Saved');
+        };
+        return [
+            ...heading(adding ? 'New black screen' : 'Black screen', (adding ? '' : `${mmss(k.start)} · `) + beat.label),
+            ...timing(adding ? 0 : k.offset_s, adding ? 2 : k.duration_s, LIMITS.black, beat),
+            EDIT ? h('div', {class: 'flex gap-2'}, h('button', {type: 'button', class: 'btn btn-primary', onclick: submit}, adding ? 'Add' : 'Save'),
+                adding ? null : h('button', {type: 'button', class: 'btn btn-ghost', onclick: async () => { if (await save('black/' + id, {remove: true})) close(); }}, 'Remove')) : null,
+        ];
+    }
+
+    window.sbApprove = function () {
+        const n = board.shots.filter(s => s.status === 'missing').length;
+        if (n && !confirm(`${n} shot${n > 1 ? 's have' : ' has'} no picture and will be black. Approve anyway?`)) return;
+        sbPost('approve');
+    };
+    window.sbRegenerate = function () {
+        if (confirm('Plan everything again? Your changes stay in the earlier version, but not in the new one.')) sbStart(el('sb-notes').value);
+    };
+    draw();
+    {% endif %}
+})();
+</script>
