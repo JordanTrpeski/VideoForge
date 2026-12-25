@@ -79,7 +79,8 @@ OWNER_SEED_MAX_CHARS = 600
 JOB_STATUS_PICKED = 'premise_picked'
 HORROR_EARLY_JOB_STATUSES = ('premise_picked', 'blueprinting', 'blueprint_review', 'blueprint_approved',
                              'writing', 'script_review', 'script_approved',
-                             'voicing', 'voice_review', 'voice_approved')
+                             'voicing', 'voice_review', 'voice_approved',
+                             'mixing', 'mix_review', 'mix_approved')
 
 # Fields whose words feed the similarity check ('mechanism' = old rows before core_threat).
 SIMILARITY_FIELDS = ('logline', 'core_threat', 'mechanism', 'first_wrong_thing',

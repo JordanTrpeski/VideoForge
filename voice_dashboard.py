@@ -38,7 +38,8 @@ logger = setup_logger('voice_dashboard')
 
 voice_bp = Blueprint('voice', __name__)
 
-VOICE_STAGE_STATUSES = narration_engine.STARTABLE   # script_approved onward
+VOICE_STAGE_STATUSES = (*narration_engine.STARTABLE, 'mixing')   # script_approved onward
+_VOICE_DONE = (narration_engine.STATUS_APPROVED, 'mixing', 'mix_review', 'mix_approved')
 
 _voice_lock = threading.Lock()
 _voice_states: dict = {}   # job_id -> {status, started_at, finished_at, error, message, beat, done, total}
@@ -149,7 +150,7 @@ def voice_context(job: dict, config: dict) -> Optional[dict]:
         'limits': vc,
         'state': get_voice_state(job['id']),
         'warnings': (data or {}).get('warnings') or [],
-        'approved': (data or {}).get('approved') if job['status'] == narration_engine.STATUS_APPROVED else None,
+        'approved': (data or {}).get('approved') if job['status'] in _VOICE_DONE else None,
         'stale': narration_engine.stale_beats(data, script),
         'versions': [p.name for p in narration_engine.list_versions(job['id'], out_dir)],
         'narration_stamp': stamp(paths['mp3']),
@@ -165,6 +166,8 @@ def _check_job(job_id: str) -> Optional[tuple]:
         return jsonify({'success': False, 'error': f'Job {job_id} is not a horror job'}), 404
     if job['status'] not in VOICE_STAGE_STATUSES:
         return jsonify({'success': False, 'error': 'Approve the script first'}), 400
+    if job['status'] == 'mixing':
+        return jsonify({'success': False, 'error': 'The mix is being built — wait until it is done'}), 409
     if get_voice_state(job_id)['status'] == 'running':
         return jsonify({'success': False, 'error': 'A voice run is already in progress'}), 409
     return None

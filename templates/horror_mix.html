@@ -1,0 +1,393 @@
+{# Horror job — stage 3: live mix panel and mix review. Included by horror_blueprint.html from
+   voice_approved onward. #}
+{% set mx = hb.mix %}
+{% set mst = mx.state %}
+{% macro mxtime(sec) -%}{{ '%d:%02d'|format((sec or 0)|int // 60, (sec or 0)|int % 60) }}{%- endmacro %}
+
+<!-- Run status -->
+<div id="mx-running" class="card rounded-lg p-4 mb-5 {% if mst.status != 'running' %}hidden{% endif %}" style="border-left:3px solid #3b82f6">
+    <div class="flex items-center gap-2 text-sm text-blue-300">
+        <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M22 12a10 10 0 00-10-10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        <span>Building the final mix… <span id="mx-elapsed" class="font-mono">{{ mst.elapsed|int }}s</span></span>
+    </div>
+</div>
+<div id="mx-error" role="alert" class="mb-5 px-4 py-3 rounded-lg text-sm bg-red-950 text-red-300 border border-red-800
+     {% if mst.status not in ('failed', 'interrupted') %}hidden{% endif %}">
+    {% if mst.status in ('failed', 'interrupted') %}
+    <div class="font-medium">{{ mst.message }}</div>
+    {% if mst.error %}<div class="text-xs mt-1 opacity-75 font-mono">{{ mst.error }}</div>{% endif %}
+    {% endif %}
+</div>
+
+{% if mx.review %}
+<!-- Mix review -->
+<div class="card rounded-lg p-5 mb-5" id="mx-review" style="{% if mx.approved %}border-left:3px solid #22c55e{% endif %}">
+    <h2 class="font-semibold text-white text-sm mb-3">Final mix {% if mx.approved %}<span class="badge badge-green ml-1">approved</span>{% endif %}</h2>
+    {% if mx.data %}
+    {% set md = mx.data %}
+    <div class="flex items-center gap-4 mb-4">
+        <span class="text-2xl font-mono text-green-400">{{ mxtime(md.total_duration_seconds) }}</span>
+        <audio controls preload="metadata" class="flex-1" src="/api/mix/{{ job.id }}/audio/mix.mp3?v={{ mx.stamp }}"></audio>
+        <a class="text-xs text-blue-400 hover:underline" href="/api/mix/{{ job.id }}/audio/mix.wav?v={{ mx.stamp }}" download>WAV</a>
+    </div>
+    <div class="grid grid-cols-3 gap-4 text-xs mb-4">
+        <div><div style="color:var(--muted)">Loudness</div>
+            <div class="font-mono text-slate-200 mt-1">{{ md.loudness.output_lufs }} LUFS <span style="color:var(--muted)">(target {{ md.loudness.target_lufs }})</span></div></div>
+        <div><div style="color:var(--muted)">Peak</div>
+            <div class="font-mono text-slate-200 mt-1">{{ md.loudness.output_true_peak_db }} dB</div></div>
+        <div><div style="color:var(--muted)">Ambient</div>
+            <div class="text-slate-200 mt-1">{% if md.track %}{{ md.track.name }} · {{ md.settings.ambient_volume_db }} dB, ducked {{ md.settings.duck_db }} dB{% else %}None, narration only{% endif %}</div></div>
+    </div>
+    {% if md.track %}
+    <div class="text-xs mb-4" style="color:var(--muted)">{{ md.track.source }} · {{ md.track.licence }}
+        {% if md.track.attribution_required %}<span class="badge badge-amber ml-1">attribution required</span>{% endif %}
+        {% if md.track.attribution %}<div class="mt-1 text-slate-300">{{ md.track.attribution }}</div>{% endif %}
+    </div>
+    {% endif %}
+    {% else %}
+    <p class="text-sm text-amber-300 mb-4">The narration changed or the mix file is missing. Go back to editing and lock the mix again.</p>
+    {% endif %}
+    <div class="flex items-center gap-3">
+        {% if mx.data and not mx.approved %}<button type="button" id="mx-approve-btn" class="btn btn-success mx-busy" onclick="mxPost('approve')">Approve mix</button>{% endif %}
+        <button type="button" id="mx-edit-btn" class="btn btn-ghost mx-busy" onclick="mxPost('edit')">Back to editing</button>
+    </div>
+</div>
+{% else %}
+
+<!-- Mix panel -->
+<div class="card rounded-lg p-5 mb-5" id="mx-panel">
+    <h2 class="font-semibold text-white text-sm mb-3">Audio mix</h2>
+    {% if not mx.clips %}
+    <div class="px-4 py-3 rounded-lg text-xs mb-4 bg-amber-950 text-amber-300 border border-amber-800">
+        The ambient library is empty. <a href="/ambient" class="underline">Import a track</a>, or lock the mix with "No ambient" to continue with the narration only.
+    </div>
+    {% endif %}
+    <label for="mx-track" class="block text-xs text-slate-400 mb-1">Ambient track</label>
+    <select id="mx-track" class="inp">
+        {% for c in mx.clips %}
+        <option value="{{ c.slug }}" {% if c.slug == mx.settings.track %}selected{% endif %}>{{ c.name }} ({{ mxtime(c.duration_seconds) }}){% if c.slug == mx.suggested %} — suggested, least recently used{% endif %}</option>
+        {% endfor %}
+        <option value="" {% if not mx.settings.track %}selected{% endif %}>No ambient (narration only)</option>
+    </select>
+    <div id="mx-track-info" class="text-xs mt-1 mb-4" style="color:var(--muted)"></div>
+
+    <div class="grid grid-cols-3 gap-5 mb-5">
+        {% for key, label, unit, step in [('ambient_volume_db', 'Ambient volume', ' dB', 1), ('duck_db', 'Ducking under speech', ' dB', 1),
+                                          ('fade_in_s', 'Ambient fade-in', 's', 0.5), ('fade_out_s', 'Ambient fade-out', 's', 0.5),
+                                          ('lead_in_s', 'Lead-in before speech', 's', 0.5), ('tail_s', 'Tail after speech', 's', 0.5)] %}
+        <div>
+            <label for="mx-{{ key }}" class="flex justify-between text-xs text-slate-400 mb-1"><span>{{ label }}</span>
+                <span class="font-mono text-slate-200"><span id="mx-{{ key }}-value">{{ mx.settings[key] }}</span>{{ unit }}</span></label>
+            <input type="range" id="mx-{{ key }}" class="w-full mx-slider" data-key="{{ key }}" step="{{ step }}"
+                   min="{{ mx.config.limits[key][0] }}" max="{{ mx.config.limits[key][1] }}" value="{{ mx.settings[key] }}">
+        </div>
+        {% endfor %}
+    </div>
+
+    <canvas id="mx-wave" class="w-full rounded" style="height:150px;background:#0d1526;border:1px solid var(--border);cursor:pointer" aria-label="Narration waveform above, ambient below. Click to seek."></canvas>
+    <div class="flex items-center gap-3 mt-3 mb-3">
+        <button type="button" id="mx-play" class="btn btn-ghost" onclick="mxPlay()">Play preview</button>
+        <span id="mx-time" class="text-xs font-mono text-slate-300">0:00 / 0:00</span>
+        <span id="mx-note" class="text-xs" style="color:var(--muted)">Sliders change the sound while it plays.</span>
+    </div>
+    <div class="flex flex-wrap gap-2 mb-5" aria-label="Jump to beat">
+        {% for b in mx.beats %}
+        <button type="button" class="btn btn-ghost text-xs mx-beat" title="{{ b.label }}" onclick="mxBeat({{ b.start_seconds }})">Beat {{ b.index }}</button>
+        {% endfor %}
+    </div>
+    <button type="button" id="mx-lock-btn" class="btn btn-primary mx-busy" onclick="mxLock()">Lock mix</button>
+    <span class="text-xs ml-2" style="color:var(--muted)">Builds the final file at {{ mx.config.final_loudness_lufs }} LUFS.</span>
+</div>
+{% endif %}
+
+<script>
+(function () {
+    const JOB = {{ job.id|tojson }};
+    const el = id => document.getElementById(id);
+
+    async function post(path, body) {
+        try {
+            const res = await fetch(`/api/mix/${JOB}/${path}`, {method: 'POST',
+                headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+            return {ok: res.ok, data: await res.json()};
+        } catch (e) {
+            return {ok: false, data: {error: 'The dashboard did not answer'}};
+        }
+    }
+    function setBusy(busy) {
+        document.querySelectorAll('.mx-busy').forEach(b => { b.disabled = busy; b.style.opacity = busy ? '.5' : ''; });
+    }
+    function showError(msg) {
+        el('mx-error').textContent = msg;
+        el('mx-error').classList.toggle('hidden', !msg);
+        if (msg) el('mx-error').scrollIntoView({block: 'center'});
+    }
+    async function poll() {
+        let st;
+        try { st = await (await fetch(`/api/mix/${JOB}/status`)).json(); }
+        catch (e) { setTimeout(poll, 4000); return; }
+        if (st.status !== 'running') { location.reload(); return; }
+        el('mx-elapsed').textContent = Math.round(st.elapsed) + 's';
+        setTimeout(poll, 1500);
+    }
+    window.mxPost = async function (path) {
+        setBusy(true);
+        const r = await post(path);
+        if (r.ok) { location.reload(); return; }
+        setBusy(false);
+        showError(r.data.error || 'That did not work');
+    };
+    {% if mst.status == 'running' %}setBusy(true); setTimeout(poll, 1000);{% endif %}
+
+    {% if not mx.review %}
+    const CLIPS = {{ mx.clips|tojson }};
+    const NARRATION = {{ mx.narration_seconds|tojson }};
+    const BEATS = {{ mx.beats|tojson }};
+    const NARRATION_URL = '/api/voice/' + JOB + '/audio/narration.mp3?v={{ mx.narration_stamp }}';
+    const RATE = 48000, SHAPE_RATE = 8000, FRAME = 0.02;
+    const canvas = el('mx-wave');
+    const value = key => parseFloat(el('mx-' + key).value);
+    const db = d => Math.pow(10, d / 20);
+    const clip = () => CLIPS.find(c => c.slug === el('mx-track').value) || null;
+    const total = () => value('lead_in_s') + NARRATION + value('tail_s');
+    const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+    let ctx = null, voice = null, shape = null;      // decoded narration + its 0..1 "someone is speaking" curve
+    let bed = {slug: null, buffer: null};            // decoded ambient track
+    let nodes = null, playing = false, position = 0, startedAt = 0, narrationPeaks = [], run = 0;
+
+    // Same plan as mix_engine.loop_plan: which part of the track repeats, and how often.
+    function segments() {
+        const c = clip(), T = total(), out = [];
+        if (!c) return out;
+        if (c.duration_seconds >= T) return [{at: 0, from: 0, length: T, fadeIn: 0, fadeOut: 0}];
+        const p = c.loop, step = p.length - p.crossfade;
+        for (let k = 0; k * step < T; k++) {
+            out.push({at: k * step, from: p.start, length: p.length, fadeIn: k ? p.crossfade : 0, fadeOut: p.crossfade});
+        }
+        return out;
+    }
+
+    // ── Loading ──
+    async function decode(url) {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('The audio could not be loaded');
+        return ctx.decodeAudioData(await res.arrayBuffer());
+    }
+    function speechShape(buffer) {
+        // Level follower: 1 while there is speech, sliding to 0 in pauses, with the final mix's attack/release.
+        const x = buffer.getChannelData(0), n = Math.floor(buffer.sampleRate * FRAME);
+        const up = 1 - Math.exp(-FRAME * 1000 / {{ mx.config.ducking.attack_ms }}), down = 1 - Math.exp(-FRAME * 1000 / {{ mx.config.ducking.release_ms }});
+        const per = Math.round(SHAPE_RATE * FRAME), frames = Math.floor(x.length / n);
+        const out = ctx.createBuffer(1, Math.max(1, frames * per), SHAPE_RATE), y = out.getChannelData(0);
+        let level = 0;
+        for (let f = 0; f < frames; f++) {
+            let sum = 0;
+            for (let i = f * n; i < (f + 1) * n; i += 4) sum += x[i] * x[i];
+            const want = Math.sqrt(sum * 4 / n) > 0.01 ? 1 : 0, before = level;   // about -40 dB
+            level += (want - level) * (want > level ? up : down);
+            for (let i = 0; i < per; i++) y[f * per + i] = before + (level - before) * i / per;
+        }
+        return out;
+    }
+    async function load() {
+        ctx = ctx || new AudioContext({sampleRate: RATE});
+        await ctx.resume();
+        if (!voice) { voice = await decode(NARRATION_URL); shape = speechShape(voice); }
+        const c = clip();
+        if (c && bed.slug !== c.slug) {
+            bed = {slug: null, buffer: null};
+            bed = {slug: c.slug, buffer: await decode(`/api/mix/${JOB}/ambient/${c.slug}`)};
+        }
+    }
+
+    // ── Playing ──
+    function source(buffer, target, at, from, length) {
+        // Start `buffer` so that timeline second `at` plays its second `from`, seen from `position`.
+        const skip = Math.max(0, position - at);
+        if (skip >= length) return;
+        const s = ctx.createBufferSource();
+        s.buffer = buffer;
+        s.connect(target);
+        s.start(startedAt + Math.max(0, at - position), from + skip, length - skip);
+        nodes.sources.push(s);
+    }
+    function ramp(param, points) {
+        // Piecewise-linear automation given as [timeline second, value], starting at `position`.
+        let prev = points[0];
+        for (const p of points) {
+            if (p[0] <= position) { prev = p; continue; }
+            if (prev[0] <= position) {
+                const now = p[0] === prev[0] ? p[1] : prev[1] + (p[1] - prev[1]) * Math.max(0, position - prev[0]) / (p[0] - prev[0]);
+                param.setValueAtTime(now, startedAt);
+            }
+            param.linearRampToValueAtTime(p[1], startedAt + p[0] - position);
+            prev = p;
+        }
+        if (prev[0] <= position) param.setValueAtTime(prev[1], startedAt);
+    }
+    function crossfade(param, seg) {
+        // Equal-power (sine) loop crossfade, drawn as short straight pieces.
+        const pts = [[seg.at, seg.fadeIn ? 0 : 1]], N = 12, end = seg.at + seg.length;
+        if (seg.fadeIn) for (let i = 1; i <= N; i++) pts.push([seg.at + seg.fadeIn * i / N, Math.sin(Math.PI / 2 * i / N)]);
+        if (seg.fadeOut) for (let i = 0; i <= N; i++) pts.push([end - seg.fadeOut + seg.fadeOut * i / N, Math.cos(Math.PI / 2 * i / N)]);
+        ramp(param, pts);
+    }
+    function silence() {
+        if (!nodes) return;
+        nodes.sources.forEach(s => { try { s.stop(); } catch (e) { /* not started yet */ } });
+        nodes.master.disconnect();
+        nodes = null;
+    }
+    function begin() {
+        silence();
+        startedAt = ctx.currentTime + 0.06;
+        const gain = v => { const g = ctx.createGain(); g.gain.value = v; return g; };
+        nodes = {sources: [], master: gain(1), volume: gain(db(value('ambient_volume_db'))), duck: gain(1),
+                 depth: gain(db(-value('duck_db')) - 1), fade: gain(1)};
+        nodes.master.connect(ctx.destination);
+        nodes.volume.connect(nodes.duck).connect(nodes.fade).connect(nodes.master);
+        nodes.depth.connect(nodes.duck.gain);         // ducking = 1 + shape * (depth), so the slider acts at once
+        const lead = value('lead_in_s'), T = total();
+        source(voice, nodes.master, lead, 0, voice.duration);
+        source(shape, nodes.depth, lead, 0, shape.duration);
+        if (clip() && bed.buffer) {
+            for (const seg of segments()) {
+                if (seg.at + seg.length <= position) continue;
+                const g = gain(1);
+                g.connect(nodes.volume);
+                crossfade(g.gain, seg);
+                source(bed.buffer, g, seg.at, seg.from, seg.length);
+            }
+            const fin = value('fade_in_s'), fout = value('fade_out_s');
+            ramp(nodes.fade.gain, [[0, fin ? 0 : 1], ...(fin ? [[fin, 1]] : []), [Math.max(fin, T - fout), 1], ...(fout ? [[T, 0]] : [])]);
+        }
+    }
+    const here = () => playing ? Math.min(total(), position + Math.max(0, ctx.currentTime - startedAt)) : position;
+
+    function stop() {
+        position = here();
+        playing = false;
+        silence();
+        el('mx-play').textContent = 'Play preview';
+        draw();
+    }
+    window.mxPlay = async function () {
+        if (playing) { stop(); return; }
+        const mine = ++run;
+        el('mx-play').disabled = true;
+        el('mx-note').textContent = 'Loading the audio…';
+        try { await load(); showError(''); }
+        catch (e) { showError(e.message || 'The preview could not be played'); el('mx-note').textContent = ''; return; }
+        finally { el('mx-play').disabled = false; }
+        if (mine !== run) return;
+        el('mx-note').textContent = 'Sliders change the sound while it plays.';
+        if (position >= total() - 0.1) position = 0;
+        begin();
+        playing = true;
+        el('mx-play').textContent = 'Stop';
+    };
+    function seek(s) {
+        position = Math.min(Math.max(s, 0), total());
+        if (playing) begin();
+        draw();
+    }
+    window.mxBeat = async function (start) {
+        seek(value('lead_in_s') + start);
+        if (!playing) await mxPlay();
+    };
+    canvas.addEventListener('click', e => {
+        const r = canvas.getBoundingClientRect();
+        seek((e.clientX - r.left) / r.width * total());
+    });
+
+    // ── Settings ──
+    let restart = 0, lastLead = value('lead_in_s');
+    document.querySelectorAll('.mx-slider').forEach(s => s.addEventListener('input', () => {
+        const key = s.dataset.key;
+        el(`mx-${key}-value`).textContent = s.value;
+        if (key === 'lead_in_s') {                    // stay at the same word when the lead-in moves
+            const at = here();
+            if (at >= lastLead) { position = Math.max(0, at + value(key) - lastLead); if (playing) startedAt = ctx.currentTime; }
+            lastLead = value(key);
+        }
+        if (playing && key === 'ambient_volume_db') nodes.volume.gain.setTargetAtTime(db(value(key)), ctx.currentTime, 0.03);
+        else if (playing && key === 'duck_db') nodes.depth.gain.setTargetAtTime(db(-value(key)) - 1, ctx.currentTime, 0.03);
+        else if (playing) {                           // timing changes: reschedule from the current spot
+            clearTimeout(restart);
+            restart = setTimeout(() => { if (playing) { position = here(); begin(); } }, 60);
+        }
+        draw();
+    }));
+    function trackInfo() {
+        const c = clip();
+        document.querySelectorAll('.mx-slider').forEach(s => { s.disabled = !c && !['lead_in_s', 'tail_s'].includes(s.dataset.key); s.style.opacity = s.disabled ? '.4' : ''; });
+        if (!c) { el('mx-track-info').textContent = 'The final file will hold the narration with lead-in and tail silence.'; return; }
+        const n = segments().length;
+        el('mx-track-info').textContent = [c.source, c.licence, c.attribution_required ? 'attribution required' : '',
+            n > 1 ? `plays ${n} times with ${c.loop.crossfade}s crossfades` : 'long enough without looping'].filter(Boolean).join(' · ');
+    }
+    el('mx-track').addEventListener('change', async () => {
+        const again = playing;
+        if (playing) stop();
+        run++;
+        trackInfo(); draw();
+        if (again) await mxPlay();
+    });
+    window.mxLock = async function () {
+        if (playing) stop();
+        setBusy(true);
+        const body = {track: el('mx-track').value};
+        document.querySelectorAll('.mx-slider').forEach(s => { body[s.dataset.key] = s.value; });
+        const r = await post('lock', body);
+        if (!r.ok) { setBusy(false); showError(r.data.error || 'Could not start'); return; }
+        showError('');
+        el('mx-running').classList.remove('hidden');
+        el('mx-running').scrollIntoView({block: 'center'});
+        setTimeout(poll, 1000);
+    };
+
+    // ── Drawing ──
+    function draw() {
+        const ratio = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+        if (!w) return;
+        if (canvas.width !== Math.round(w * ratio)) { canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); }
+        const c = canvas.getContext('2d'), T = total(), lead = value('lead_in_s'), track = clip(), mid = h / 2;
+        c.setTransform(ratio, 0, 0, ratio, 0, 0);
+        c.clearRect(0, 0, w, h);
+        const bar = (px, centre, half, colour) => { c.fillStyle = colour; c.fillRect(px, centre - half, 1, Math.max(1, half * 2)); };
+        const nTop = Math.max(...narrationPeaks, 0.01), segs = segments(), aTop = track ? Math.max(...track.peaks, 0.01) : 1;
+        const fin = value('fade_in_s'), fout = value('fade_out_s');
+        for (let px = 0; px < w; px++) {
+            const s = px / w * T, i = Math.floor((s - lead) / NARRATION * narrationPeaks.length);
+            bar(px, mid / 2, (narrationPeaks[i] || 0) / nTop * (mid / 2 - 5), '#60a5fa');
+            if (!track) continue;
+            let p = 0;
+            for (const g of segs) {
+                if (s < g.at || s >= g.at + g.length) continue;
+                const q = track.peaks[Math.floor((g.from + s - g.at) / track.duration_seconds * track.peaks.length)] || 0;
+                p = Math.max(p, q * Math.min(1, g.fadeIn ? (s - g.at) / g.fadeIn : 1, g.fadeOut ? (g.at + g.length - s) / g.fadeOut : 1));
+            }
+            p *= Math.max(0, Math.min(1, fin ? s / fin : 1, fout ? (T - s) / fout : 1));
+            bar(px, mid + mid / 2, p / aTop * (mid / 2 - 5), '#a78bfa');
+        }
+        c.fillStyle = '#1f2d47';
+        c.fillRect(0, mid, w, 1);
+        c.fillStyle = 'rgba(251,191,36,.45)';
+        for (const b of BEATS) c.fillRect((lead + b.start_seconds) / T * w, 0, 1, h);
+        c.fillStyle = '#f87171';
+        c.fillRect(Math.min(here() / T * w, w - 2), 0, 2, h);
+        el('mx-time').textContent = `${mmss(here())} / ${mmss(T)}`;
+    }
+    setInterval(() => {
+        if (!playing) return;
+        if (here() >= total()) { stop(); position = 0; }
+        draw();
+    }, 100);
+    window.addEventListener('resize', draw);
+    trackInfo();
+    draw();
+    fetch(`/api/mix/${JOB}/peaks`).then(r => r.json()).then(d => { narrationPeaks = d.peaks || []; draw(); }).catch(() => {});
+    {% endif %}
+})();
+</script>

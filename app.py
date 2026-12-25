@@ -49,6 +49,7 @@ from webhook import webhook_bp
 from ideas_dashboard import ideas_bp
 from voice_dashboard import voice_bp
 from ambient_dashboard import ambient_bp
+from mix_dashboard import mix_bp
 
 app = Flask(__name__)
 _flask_secret = os.getenv('FLASK_SECRET_KEY', '')
@@ -120,6 +121,9 @@ app.register_blueprint(voice_bp)
 
 # Ambient library (/ambient)
 app.register_blueprint(ambient_bp)
+
+# Horror audio mix: live panel, lock, review (/api/mix/*)
+app.register_blueprint(mix_bp)
 
 
 # ---------------------------------------------------------------------------
@@ -587,6 +591,8 @@ def _status_color(status: str) -> str:
         'writing': 'blue', 'script_review': 'amber', 'script_approved': 'green',
         # Horror stage 2 (narration)
         'voicing': 'blue', 'voice_review': 'amber', 'voice_approved': 'green',
+        # Horror stage 3 (audio mix)
+        'mixing': 'blue', 'mix_review': 'amber', 'mix_approved': 'green',
     }
     return mapping.get(status, 'gray')
 

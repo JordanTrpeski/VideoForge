@@ -64,7 +64,9 @@ STATUS_VOICING = 'voicing'
 STATUS_REVIEW = 'voice_review'
 STATUS_APPROVED = 'voice_approved'
 # Statuses a voice run may start from (voicing = an interrupted run).
-STARTABLE = (write_engine.STATUS_APPROVED, STATUS_VOICING, STATUS_REVIEW, STATUS_APPROVED)
+# Re-voicing after the mix sends the job back to voice_review, so it must be mixed again.
+STARTABLE = (write_engine.STATUS_APPROVED, STATUS_VOICING, STATUS_REVIEW, STATUS_APPROVED,
+             'mix_review', 'mix_approved')
 
 SAMPLE_RATE = voice_engine.KOKORO_SAMPLE_RATE
 _ACCENTS = {'a': 'American', 'b': 'British', 'e': 'Spanish', 'f': 'French', 'h': 'Hindi',

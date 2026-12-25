@@ -15,7 +15,15 @@
 {% endif %}
 
 {% if hb.script_stage and hb.view != 'blueprint' %}
-{% if hb.voice %}{% include 'horror_voice.html' %}{% endif %}
+{% if hb.mix %}
+{% include 'horror_mix.html' %}
+<details class="mb-5" id="voice-details" {% if hb.voice.state.status in ('running', 'failed') %}open{% endif %}>
+    <summary class="text-sm font-semibold text-white cursor-pointer mb-4">Narration</summary>
+    {% include 'horror_voice.html' %}
+</details>
+{% elif hb.voice %}
+{% include 'horror_voice.html' %}
+{% endif %}
 {% if hb.voice and (hb.voice.data or hb.voice.stage) %}
 <details class="mb-5" id="script-details">
     <summary class="text-sm font-semibold text-white cursor-pointer mb-4">Script</summary>

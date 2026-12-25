@@ -348,6 +348,7 @@ def save_clip(upload_id: str, raw: dict, config: dict) -> dict:
                 _replace(wav, paths['wav'])
                 _write_sidecar(paths['json'], clip)
     except ValueError as e:
+        logger.warning(f"Ambient clip from {upload['original_name']} not saved: {e}")
         return {'success': False, 'error': str(e)}
     except Exception as e:
         logger.error(f"Could not save ambient clip: {e}", exc_info=True)
@@ -403,6 +404,43 @@ def list_clips(config: dict) -> dict:
         clips.append(clip) if clip else ignored.append(wav.name)
     clips.sort(key=lambda c: c.get('created_at') or '', reverse=True)
     return {'clips': clips, 'ignored': ignored}
+
+
+def least_recently_used(clips: list[dict]) -> str:
+    """
+    Suggest the next track: never-used ones first (oldest import first), then the one whose
+    last use is longest ago.
+
+    Args:
+        clips: Clips from list_clips.
+
+    Returns:
+        str: Slug, or '' if the library is empty.
+    """
+    if not clips:
+        return ''
+    return min(clips, key=lambda c: (c.get('last_used_at') or '', c.get('created_at') or '', c['slug']))['slug']
+
+
+def mark_used(slug: str, when: str, config: dict) -> None:
+    """
+    Store when a track was last used in an approved mix. A deleted track is skipped.
+
+    Args:
+        slug: Clip slug.
+        when: ISO timestamp.
+        config: Merged channel config.
+
+    Returns:
+        None
+    """
+    with _library_lock:
+        clip = load_clip(slug, config)
+        if not clip:
+            logger.warning(f"Ambient clip {slug} is not in the library any more — last use not saved")
+            return
+        clip['last_used_at'] = when
+        _write_sidecar(clip_paths(slug, config)['json'], clip)
 
 
 def update_clip(slug: str, raw: dict, config: dict) -> dict:

@@ -72,6 +72,7 @@
 
         {{ licence_fields('am-new') }}
         <button type="button" class="btn btn-success am-busy mt-4" onclick="amSave()">Save to library</button>
+        <div id="am-save-error" class="hidden mt-3 px-4 py-3 rounded-lg text-sm bg-red-950 text-red-300 border border-red-800" role="alert"></div>
     </div>
 </div>
 
@@ -126,6 +127,11 @@
 
     function setBusy(busy) {
         document.querySelectorAll('.am-busy').forEach(b => { b.disabled = busy; b.style.opacity = busy ? '.5' : ''; });
+    }
+    function showSaveError(msg) {   // next to the button that was clicked
+        el('am-save-error').textContent = msg ? `Not saved. ${msg}` : '';
+        el('am-save-error').classList.toggle('hidden', !msg);
+        if (msg) el('am-save-error').scrollIntoView({block: 'nearest'});
     }
     function showError(msg) {
         el('am-error').textContent = msg || '';
@@ -235,7 +241,7 @@
         el('am-file').value = '';
         if (!file) return;
         if (file.size > MAX_MB * 1048576) { showError(`The file is larger than ${MAX_MB} MB`); return; }
-        stop(); showError(''); setBusy(true);
+        stop(); showError(''); showSaveError(''); setBusy(true);
         el('am-note').textContent = `Reading ${file.name}…`;
         const form = new FormData();
         form.append('file', file);
@@ -261,7 +267,7 @@
         el(`${p}-required`).checked = el(`${p}-licence`).selectedOptions[0].dataset.attribution === '1';
     };
     window.amSave = async function () {
-        stop(); showError(''); setBusy(true);
+        stop(); showSaveError(''); setBusy(true);
         el('am-note').textContent = 'Cutting and levelling the selection…';
         const r = await post(`/api/ambient/upload/${up.upload_id}/save`, {...details('am-new'),
             start_seconds: el('am-start').value, end_seconds: el('am-end').value,
@@ -269,7 +275,7 @@
         if (!r.error) { location.reload(); return; }
         setBusy(false);
         el('am-note').textContent = '';
-        showError(r.error);
+        showSaveError(r.error);
     };
     window.amEdit = async function (slug) {
         const r = await post(`/api/ambient/${slug}/edit`, details(`am-${slug}`));
