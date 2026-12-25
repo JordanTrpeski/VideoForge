@@ -29,6 +29,9 @@ logs/
 # Generated output
 output/
 
+# Ambient library — licensed audio, local only
+assets/music/
+
 # SQLite database
 *.db
 

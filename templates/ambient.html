@@ -1,0 +1,287 @@
+{% extends "base.html" %}
+{% block title %}Ambient library — VideoForge{% endblock %}
+
+{% macro mmss(sec) -%}{{ '%d:%02d'|format((sec or 0)|int // 60, (sec or 0)|int % 60) }}{%- endmacro %}
+
+{% macro licence_fields(prefix, clip=None) -%}
+<div class="grid grid-cols-3 gap-4 mb-3">
+    <div>
+        <label for="{{ prefix }}-name" class="block text-xs text-slate-400 mb-1">Display name</label>
+        <input id="{{ prefix }}-name" class="inp" maxlength="80" value="{{ clip.name if clip }}">
+    </div>
+    <div>
+        <label for="{{ prefix }}-source" class="block text-xs text-slate-400 mb-1">Source</label>
+        <input id="{{ prefix }}-source" class="inp" list="am-sources" value="{{ clip.source if clip }}">
+    </div>
+    <div>
+        <label for="{{ prefix }}-licence" class="block text-xs text-slate-400 mb-1">Licence type</label>
+        <select id="{{ prefix }}-licence" class="inp" onchange="amLicence('{{ prefix }}')">
+            {% if not clip %}<option value="">Choose…</option>{% endif %}
+            {% set labels = ac.licence_types|map(attribute='label')|list %}
+            {% if clip and clip.licence not in labels %}<option selected>{{ clip.licence }}</option>{% endif %}
+            {% for l in ac.licence_types %}<option data-attribution="{{ l.attribution_required|int }}" {% if clip and clip.licence == l.label %}selected{% endif %}>{{ l.label }}</option>{% endfor %}
+        </select>
+    </div>
+</div>
+<label class="flex items-center gap-2 text-xs text-slate-300 mb-2">
+    <input type="checkbox" id="{{ prefix }}-required" {% if clip and clip.attribution_required %}checked{% endif %}>
+    Attribution required
+</label>
+<label for="{{ prefix }}-attribution" class="block text-xs text-slate-400 mb-1">Attribution text (optional unless required)</label>
+<textarea id="{{ prefix }}-attribution" class="inp" rows="2">{{ clip.attribution if clip }}</textarea>
+{%- endmacro %}
+
+{% block content %}
+<h1 class="text-xl font-bold text-white mb-5">Ambient library</h1>
+
+<datalist id="am-sources">{% for s in ac.source_suggestions %}<option value="{{ s }}">{% endfor %}</datalist>
+
+<div id="am-error" class="hidden mb-5 px-4 py-3 rounded-lg text-sm bg-red-950 text-red-300 border border-red-800" role="alert"></div>
+
+<!-- Import -->
+<div class="card rounded-lg p-5 mb-5">
+    <h2 class="font-semibold text-white text-sm mb-3">Import a track</h2>
+    <div class="flex items-center gap-3">
+        <input type="file" id="am-file" class="hidden" accept="{% for f in ac.formats %}.{{ f }}{{ ',' if not loop.last }}{% endfor %}">
+        <button type="button" id="am-choose" class="btn btn-primary am-busy" onclick="document.getElementById('am-file').click()">Choose audio file</button>
+        <span id="am-note" class="text-xs" style="color:var(--muted)">{{ ac.formats|join(', ') }} from this computer, up to {{ ac.max_upload_mb }} MB.</span>
+    </div>
+
+    <div id="am-editor" class="hidden mt-5">
+        <div class="flex items-center justify-between text-xs mb-2">
+            <span id="am-filename" class="text-slate-200 truncate"></span>
+            <span class="font-mono" style="color:var(--muted)">Length <span id="am-duration"></span></span>
+        </div>
+        <canvas id="am-wave" class="w-full rounded" style="height:130px;background:#0d1526;border:1px solid var(--border);touch-action:none" aria-label="Waveform. Drag the two handles, or use the start and end fields."></canvas>
+
+        <div class="grid grid-cols-4 gap-4 mt-4 mb-4">
+            {% for id, label, value in [('am-start', 'Start (seconds)', 0), ('am-end', 'End (seconds)', 0),
+                                        ('am-fade-in', 'Fade-in (seconds)', ac.default_fade_in_seconds),
+                                        ('am-fade-out', 'Fade-out (seconds)', ac.default_fade_out_seconds)] %}
+            <div>
+                <label for="{{ id }}" class="block text-xs text-slate-400 mb-1">{{ label }}</label>
+                <input type="number" id="{{ id }}" class="inp" min="0" step="0.1" value="{{ value }}">
+            </div>
+            {% endfor %}
+        </div>
+        <div class="flex items-center gap-3 mb-5">
+            <button type="button" id="am-play" class="btn btn-ghost" onclick="amPlay()">Preview selection</button>
+            <span class="text-xs font-mono text-slate-300" id="am-selection"></span>
+            <span class="text-xs" style="color:var(--muted)">Saved at {{ ac.loudness_lufs }} LUFS, so it may be louder or quieter than this preview.</span>
+        </div>
+
+        {{ licence_fields('am-new') }}
+        <button type="button" class="btn btn-success am-busy mt-4" onclick="amSave()">Save to library</button>
+    </div>
+</div>
+
+<!-- Library -->
+<div class="card rounded-lg p-5">
+    <h2 class="font-semibold text-white text-sm mb-3">Library <span class="badge badge-gray ml-1">{{ clips|length }}</span></h2>
+    {% if ignored %}
+    <div class="px-4 py-3 rounded-lg text-xs mb-3 bg-amber-950 text-amber-300 border border-amber-800">
+        Not usable because the licence details are missing or damaged: {{ ignored|join(', ') }}. Import the original file again.
+    </div>
+    {% endif %}
+    {% for c in clips %}
+    <div class="py-3" id="am-clip-{{ c.slug }}" style="border-top:1px solid var(--border)">
+        <div class="flex items-center gap-4">
+            <div class="flex-1 min-w-0">
+                <div class="text-sm text-slate-200 truncate">{{ c.name }}
+                    {% if c.attribution_required %}<span class="badge badge-amber ml-1">attribution required</span>{% endif %}</div>
+                <div class="text-xs truncate" style="color:var(--muted)" title="{{ c.attribution }}">
+                    {{ mmss(c.duration_seconds) }} · {{ c.source }} · {{ c.licence }} ·
+                    {% if c.last_used_at %}last used {{ c.last_used_at[:10] }}{% else %}not used yet{% endif %}
+                </div>
+            </div>
+            <audio controls preload="none" style="height:32px;width:260px" src="/api/ambient/{{ c.slug }}/audio"></audio>
+            <button type="button" class="btn btn-ghost text-xs" onclick="document.getElementById('am-edit-{{ c.slug }}').classList.toggle('hidden')">Edit</button>
+            <button type="button" class="btn btn-ghost text-xs am-busy" data-name="{{ c.name }}" onclick="amDelete('{{ c.slug }}', this.dataset.name)">Delete</button>
+        </div>
+        <div id="am-edit-{{ c.slug }}" class="hidden mt-4">
+            {{ licence_fields('am-' ~ c.slug, c) }}
+            <button type="button" class="btn btn-primary am-busy mt-3" onclick="amEdit('{{ c.slug }}')">Save details</button>
+        </div>
+    </div>
+    {% else %}
+    <p class="text-sm" style="color:var(--muted)">No tracks yet. Import one above to use it in a mix.</p>
+    {% endfor %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+    const MIN = {{ ac.min_clip_seconds|tojson }};
+    const MAX_MB = {{ ac.max_upload_mb|tojson }};
+    const el = id => document.getElementById(id);
+    const canvas = el('am-wave');
+    const audio = new Audio();
+    let up = null;      // {upload_id, duration_seconds, peaks}
+    let drag = null;    // 'am-start' | 'am-end'
+    let frame = 0;
+
+    const val = id => Math.max(0, parseFloat(el(id).value) || 0);
+    const mmss = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+
+    function setBusy(busy) {
+        document.querySelectorAll('.am-busy').forEach(b => { b.disabled = busy; b.style.opacity = busy ? '.5' : ''; });
+    }
+    function showError(msg) {
+        el('am-error').textContent = msg || '';
+        el('am-error').classList.toggle('hidden', !msg);
+        if (msg) el('am-error').scrollIntoView({block: 'center'});
+    }
+    async function post(url, body, json = true) {
+        try {
+            const res = await fetch(url, {method: 'POST', body: json ? JSON.stringify(body || {}) : body,
+                headers: json ? {'Content-Type': 'application/json'} : {}});
+            const data = await res.json();
+            return res.ok ? data : {error: data.error || 'That did not work'};
+        } catch (e) {
+            return {error: 'The dashboard did not answer'};
+        }
+    }
+
+    // ── Waveform ──
+    function draw() {
+        if (!up) return;
+        const ratio = window.devicePixelRatio || 1;
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        if (canvas.width !== Math.round(w * ratio)) { canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); }
+        const c = canvas.getContext('2d');
+        c.setTransform(ratio, 0, 0, ratio, 0, 0);
+        c.clearRect(0, 0, w, h);
+        const x = s => s / up.duration_seconds * w;
+        const start = val('am-start'), end = val('am-end');
+        c.fillStyle = '#16294a';
+        c.fillRect(x(start), 0, x(end) - x(start), h);
+        const top = Math.max(...up.peaks, 0.01);
+        for (let px = 0; px < w; px++) {
+            const from = Math.floor(px / w * up.peaks.length), to = Math.max(from + 1, Math.floor((px + 1) / w * up.peaks.length));
+            let p = 0;
+            for (let i = from; i < to; i++) p = Math.max(p, up.peaks[i] || 0);
+            const half = Math.max(0.5, p / top * (h / 2 - 6)), s = px / w * up.duration_seconds;
+            c.fillStyle = s >= start && s <= end ? '#60a5fa' : '#374151';
+            c.fillRect(px, h / 2 - half, 1, half * 2);
+        }
+        c.strokeStyle = '#fbbf24';
+        c.beginPath();
+        c.moveTo(x(start), h - 2); c.lineTo(x(start + val('am-fade-in')), 2);
+        c.lineTo(x(end - val('am-fade-out')), 2); c.lineTo(x(end), h - 2);
+        c.stroke();
+        c.fillStyle = '#e2e8f0';
+        for (const s of [start, end]) {
+            const left = Math.min(Math.max(x(s) - 1, 0), w - 2);
+            c.fillRect(left, 0, 2, h);
+            c.fillRect(Math.min(Math.max(left - 4, 0), w - 10), h / 2 - 12, 10, 24);
+        }
+        if (!audio.paused) { c.fillStyle = '#f87171'; c.fillRect(x(audio.currentTime), 0, 2, h); }
+        el('am-selection').textContent = `${mmss(start)} – ${mmss(end)} (${mmss(Math.max(0, end - start))})`;
+    }
+
+    function pointerSeconds(e) {
+        const r = canvas.getBoundingClientRect();
+        return Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1) * up.duration_seconds;
+    }
+    function moveHandle(e) {
+        const s = pointerSeconds(e);
+        const v = drag === 'am-start' ? Math.min(s, val('am-end') - MIN) : Math.max(s, val('am-start') + MIN);
+        el(drag).value = Math.min(Math.max(v, 0), up.duration_seconds).toFixed(1);
+        draw();
+    }
+    canvas.addEventListener('pointerdown', e => {
+        if (!up) return;
+        const s = pointerSeconds(e), a = Math.abs(s - val('am-start')), b = Math.abs(s - val('am-end'));
+        drag = a < b || (a === b && s < val('am-start')) ? 'am-start' : 'am-end';
+        stop();
+        canvas.setPointerCapture(e.pointerId);
+        moveHandle(e);
+    });
+    canvas.addEventListener('pointermove', e => { if (drag) moveHandle(e); });
+    for (const name of ['pointerup', 'pointercancel']) canvas.addEventListener(name, () => { drag = null; });
+    ['am-start', 'am-end', 'am-fade-in', 'am-fade-out'].forEach(id => el(id).addEventListener('input', () => { stop(); draw(); }));
+    window.addEventListener('resize', draw);
+
+    // ── Preview of the selection, with its fades ──
+    function stop() {
+        audio.pause();
+        cancelAnimationFrame(frame);
+        el('am-play').textContent = 'Preview selection';
+    }
+    function tick() {
+        const t = audio.currentTime, fin = val('am-fade-in'), fout = val('am-fade-out');
+        const start = val('am-start'), end = val('am-end');
+        if (t >= end || audio.ended) { stop(); draw(); return; }
+        const gain = Math.min(fin ? (t - start) / fin : 1, fout ? (end - t) / fout : 1, 1);
+        audio.volume = Math.max(0, gain);
+        draw();
+    }
+    function loop() { tick(); if (!audio.paused) frame = requestAnimationFrame(loop); }
+    audio.addEventListener('timeupdate', () => { if (!audio.paused) tick(); });   // keeps going in a background tab
+    window.amPlay = async function () {
+        if (!audio.paused) { stop(); draw(); return; }
+        if (val('am-end') <= val('am-start')) { showError('The end must be after the start'); return; }
+        audio.currentTime = val('am-start');
+        audio.volume = val('am-fade-in') ? 0 : 1;
+        try { await audio.play(); } catch (e) { showError('This browser could not play the file'); return; }
+        el('am-play').textContent = 'Stop';
+        loop();
+    };
+
+    // ── Import and save ──
+    el('am-file').addEventListener('change', async () => {
+        const file = el('am-file').files[0];
+        el('am-file').value = '';
+        if (!file) return;
+        if (file.size > MAX_MB * 1048576) { showError(`The file is larger than ${MAX_MB} MB`); return; }
+        stop(); showError(''); setBusy(true);
+        el('am-note').textContent = `Reading ${file.name}…`;
+        const form = new FormData();
+        form.append('file', file);
+        const r = await post('/api/ambient/upload', form, false);
+        setBusy(false);
+        el('am-note').textContent = '';
+        if (r.error) { showError(r.error); return; }
+        up = r;
+        audio.src = `/api/ambient/upload/${up.upload_id}/audio`;
+        el('am-filename').textContent = up.original_name;
+        el('am-duration').textContent = mmss(up.duration_seconds);
+        el('am-start').value = 0;
+        el('am-end').value = up.duration_seconds;
+        if (!el('am-new-name').value) el('am-new-name').value = up.original_name.replace(/\.[^.]+$/, '').slice(0, 80);
+        el('am-editor').classList.remove('hidden');
+        draw();
+    });
+
+    const details = p => ({name: el(`${p}-name`).value, source: el(`${p}-source`).value, licence: el(`${p}-licence`).value,
+        attribution: el(`${p}-attribution`).value, attribution_required: el(`${p}-required`).checked});
+
+    window.amLicence = p => {
+        el(`${p}-required`).checked = el(`${p}-licence`).selectedOptions[0].dataset.attribution === '1';
+    };
+    window.amSave = async function () {
+        stop(); showError(''); setBusy(true);
+        el('am-note').textContent = 'Cutting and levelling the selection…';
+        const r = await post(`/api/ambient/upload/${up.upload_id}/save`, {...details('am-new'),
+            start_seconds: el('am-start').value, end_seconds: el('am-end').value,
+            fade_in_seconds: el('am-fade-in').value, fade_out_seconds: el('am-fade-out').value});
+        if (!r.error) { location.reload(); return; }
+        setBusy(false);
+        el('am-note').textContent = '';
+        showError(r.error);
+    };
+    window.amEdit = async function (slug) {
+        const r = await post(`/api/ambient/${slug}/edit`, details(`am-${slug}`));
+        if (r.error) showError(r.error); else location.reload();
+    };
+    window.amDelete = async function (slug, name) {
+        if (!confirm(`Delete "${name}" from the library? This cannot be undone.`)) return;
+        const player = document.querySelector(`#am-clip-${slug} audio`);
+        player.pause(); player.removeAttribute('src'); player.load();   // let go of the file
+        const r = await post(`/api/ambient/${slug}/delete`);
+        if (r.error) showError(r.error); else location.reload();
+    };
+})();
+</script>
+{% endblock %}

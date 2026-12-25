@@ -6,6 +6,30 @@
     "platforms": ["youtube"],
     "target_length_seconds": 600
   },
+  "ambient": {
+    "library_dir": "assets/music",
+    "upload_dir": "output/ambient_uploads",
+    "upload_keep_hours": 24,
+    "max_upload_mb": 500,
+    "formats": ["mp3", "wav", "ogg", "flac"],
+    "waveform_points": 2000,
+    "min_clip_seconds": 5,
+    "default_fade_in_seconds": 2,
+    "default_fade_out_seconds": 2,
+    "loudness_lufs": -20,
+    "true_peak_db": -1.5,
+    "output_sample_rate": 48000,
+    "source_suggestions": ["YouTube Audio Library", "AudioJungle", "Pixabay", "Freesound", "Own recording"],
+    "licence_types": [
+      {"label": "YouTube Audio Library licence", "attribution_required": false},
+      {"label": "CC0 / public domain", "attribution_required": false},
+      {"label": "CC BY 4.0", "attribution_required": true},
+      {"label": "Royalty-free, purchased", "attribution_required": false},
+      {"label": "Royalty-free, free download", "attribution_required": false},
+      {"label": "Own recording", "attribution_required": false},
+      {"label": "Other", "attribution_required": false}
+    ]
+  },
   "voice": {
     "provider": "kokoro",
     "target_wpm": 150,

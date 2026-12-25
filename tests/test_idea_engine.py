@@ -174,6 +174,9 @@ def _test_config(slug: str) -> dict:
         cfg['write']['output_dir'] = str(_SCRIPTS_DIR)
     if 'output_dir' in cfg.get('voice', {}):
         cfg['voice']['output_dir'] = str(Path(_TMP) / 'audio')
+    if 'ambient' in cfg:
+        cfg['ambient']['library_dir'] = str(Path(_TMP) / 'music')
+        cfg['ambient']['upload_dir'] = str(Path(_TMP) / 'ambient_uploads')
     return cfg
 
 

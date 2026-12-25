@@ -48,6 +48,7 @@ from utils.logger import log_dir, setup_logger
 from webhook import webhook_bp
 from ideas_dashboard import ideas_bp
 from voice_dashboard import voice_bp
+from ambient_dashboard import ambient_bp
 
 app = Flask(__name__)
 _flask_secret = os.getenv('FLASK_SECRET_KEY', '')
@@ -116,6 +117,9 @@ app.register_blueprint(webhook_bp)
 app.register_blueprint(ideas_bp)
 # Horror narration: settings, preview, voice review (/api/voice/*)
 app.register_blueprint(voice_bp)
+
+# Ambient library (/ambient)
+app.register_blueprint(ambient_bp)
 
 
 # ---------------------------------------------------------------------------
