@@ -4,6 +4,8 @@ For after the pipeline works end to end. Nothing here is started yet.
 
 ## Script
 
+- [ ] Script quality refinement (owner feedback after watching job 001)
+- [ ] Check artifact text against the story facts (case number, names, times) — job 001's note said "Case 219" instead of 406
 - [ ] Tune prompts after reviewing real output (ideas, blueprint, writer)
 - [ ] Prompt 1: rule-style threats still frequent — monitor
 
@@ -14,11 +16,13 @@ For after the pipeline works end to end. Nothing here is started yet.
 
 ## Audio mix
 
+- [ ] Ambient library: source as a dropdown + optional source URL field
 - [ ] Better default ambient volume (-24 dB is nearly inaudible)
 - [ ] Longer ambient tracks or blending two tracks (a 1:30 track loops 7× in a 9-min video)
 
 ## Visuals
 
+- [ ] Visual plan: outdoor queries must include "night"; auto-pick should reject daylight shots (bright sky)
 - [ ] Auto-pick scores darkness/mood; add "dark/night/moody" to queries (~27% of picks needed swapping on job 001)
 - [ ] Filter brands/logos and clear faces where possible
 - [ ] Cap artifacts at max 2 per template type (job 001 had 4 paper forms)

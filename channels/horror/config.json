@@ -170,17 +170,18 @@
     "letterbox_ratio": 2.39,
     "outro": {"brightness": 0.35, "blur_px": 10},
     "max_drift_s": 0.1,
+    "max_video_mbps": 8,
     "audio_bitrate": "256k",
     "parallel_segments": 3,
     "preview": {"encoder": "fast", "height": 540, "clip_seconds": 30, "stills": 6},
     "encoders": {
       "fast": {
         "label": "Fast (GPU)", "codec": "h264_nvenc", "fallback": "best",
-        "args": ["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "24", "-b:v", "0", "-maxrate", "20M", "-bufsize", "40M", "-spatial-aq", "1"]
+        "args": ["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "24", "-b:v", "0", "-spatial-aq", "1"]
       },
       "best": {
         "label": "Best (CPU)", "codec": "libx264",
-        "args": ["-preset", "slow", "-crf", "20", "-maxrate", "20M", "-bufsize", "40M"]
+        "args": ["-preset", "slow", "-crf", "20"]
       }
     }
   },

@@ -817,7 +817,10 @@ def pick_encoder(name: str, config: dict) -> dict:
         for ffmpeg in _ffmpeg_candidates():
             problem = _encoder_problem(ffmpeg, enc['codec'])
             if problem is None:
-                return {'name': name, 'label': enc['label'], 'codec': enc['codec'], 'args': enc['args'], 'ffmpeg': ffmpeg, 'note': note}
+                # Constant quality with a ceiling: easy pictures stay smaller, grain cannot blow the file up.
+                cap = config['render']['max_video_mbps']
+                args = [*enc['args'], '-maxrate', f'{cap}M', '-bufsize', f'{cap * 2}M']
+                return {'name': name, 'label': enc['label'], 'codec': enc['codec'], 'args': args, 'ffmpeg': ffmpeg, 'note': note}
         if not enc.get('fallback'):
             raise RuntimeError(f"{enc['label']} does not work here: {problem}")
         note = f"{enc['label']} is not available ({problem}), so {encoders[enc['fallback']]['label']} was used"

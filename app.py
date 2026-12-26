@@ -83,7 +83,7 @@ def fmt_expires_filter(dt_str: str) -> str:
     Format a UTC ISO datetime string as a human-readable local time.
 
     Input:  '2026-04-13T11:10:43'  (UTC stored in DB)
-    Output: 'Sun 13 Apr · 11:10'   (Europe/Skopje local time)
+    Output: 'Sun 13 Apr · 11:10'   (Europe/Ljubljana local time)
     """
     if not dt_str:
         return '—'
@@ -91,7 +91,7 @@ def fmt_expires_filter(dt_str: str) -> str:
         from datetime import timezone
         from zoneinfo import ZoneInfo
         dt = datetime.fromisoformat(dt_str).replace(tzinfo=timezone.utc)
-        dt_local = dt.astimezone(ZoneInfo('Europe/Skopje'))
+        dt_local = dt.astimezone(ZoneInfo('Europe/Ljubljana'))
         return dt_local.strftime('%a %d %b · %H:%M')
     except Exception:
         return dt_str[:16]

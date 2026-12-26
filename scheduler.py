@@ -3,9 +3,9 @@ scheduler.py
 ============
 APScheduler-based automation for VideoForge.
 
-Two recurring schedules:
-  - Sunday 22:00 Europe/Skopje  → batch production run (N queued jobs)
-  - Monday 06:00 Europe/Skopje  → analytics pull for all posted jobs
+Recurring schedules, each switched on or off in config.json (scheduler.jobs):
+  - Sunday 22:00 Europe/Ljubljana  → batch production run (N queued jobs)
+  - Monday 06:00 Europe/Ljubljana  → analytics pull for all posted jobs
 
 Also exposes run_batch() and run_pipeline_sync() for direct use by
 main.py (CLI batch command) and app.py (background task triggering).
@@ -616,6 +616,36 @@ def run_r2_retention_sweep() -> dict:
 # Scheduler lifecycle
 # ---------------------------------------------------------------------------
 
+def job_enabled(config: dict, job_id: str) -> bool:
+    """
+    Whether a scheduled job is switched on in config.json.
+
+    Args:
+        config (dict): Loaded config.
+        job_id (str):  Scheduler job id e.g. 'weekly_analytics'.
+
+    Returns:
+        bool: scheduler.jobs.<job_id>.enabled. A job that is not listed is off, so nothing new
+              starts to run (or cost money) by itself.
+    """
+    return config.get('scheduler', {}).get('jobs', {}).get(job_id, {}).get('enabled') is True
+
+
+def _schedule(config: dict, **job) -> None:
+    """
+    Register a job with APScheduler if it is switched on.
+
+    Args:
+        config (dict): Loaded config.
+        **job:         Arguments of BackgroundScheduler.add_job.
+    """
+    if not job_enabled(config, job['id']):
+        logger.info(f"Not scheduled: {job['id']} — disabled in config.json (scheduler.jobs)")
+        return
+    _scheduler.add_job(**job)
+    logger.info(f"Scheduled: {job['id']} — {job['trigger']} ({_scheduler.timezone})")
+
+
 def start_scheduler() -> BackgroundScheduler:
     """
     Start the APScheduler BackgroundScheduler with VideoForge job schedules.
@@ -624,6 +654,8 @@ def start_scheduler() -> BackgroundScheduler:
     For each active channel, registers a per-channel batch job using the
     channel's posting times and timezone. Non-batch schedules (analytics,
     comment mining, calendar fill) use the global config timezone.
+
+    Only jobs switched on in config.json (scheduler.jobs.<id>.enabled) are registered.
 
     Returns:
         BackgroundScheduler: The live scheduler instance.
@@ -635,7 +667,7 @@ def start_scheduler() -> BackgroundScheduler:
         return _scheduler
 
     global_config = _load_config()
-    timezone = global_config.get('posting', {}).get('timezone', 'Europe/Skopje')
+    timezone = global_config.get('posting', {}).get('timezone', 'Europe/Ljubljana')
 
     try:
         _scheduler = BackgroundScheduler(timezone=timezone)
@@ -662,7 +694,8 @@ def start_scheduler() -> BackgroundScheduler:
 
         ch_tz = ch_config.get('posting', {}).get('timezone', timezone)
         # Batch runs Sunday 22:00 in the channel's timezone
-        _scheduler.add_job(
+        _schedule(
+            global_config,
             func=run_batch,
             kwargs={'channel_id': ch_slug},
             trigger=CronTrigger(day_of_week='sun', hour=22, minute=0, timezone=ch_tz),
@@ -672,14 +705,14 @@ def start_scheduler() -> BackgroundScheduler:
             misfire_grace_time=3600,
             coalesce=True,
         )
-        logger.info(f"Scheduled: weekly_batch_{ch_slug} — Sunday 22:00 {ch_tz}")
 
     # -----------------------------------------------------------------------
     # Global schedules (not per-channel)
     # -----------------------------------------------------------------------
 
     # Monday 06:00 — analytics pull
-    _scheduler.add_job(
+    _schedule(
+        global_config,
         func=run_analytics,
         trigger=CronTrigger(day_of_week='mon', hour=6, minute=0, timezone=timezone),
         id='weekly_analytics',
@@ -688,10 +721,10 @@ def start_scheduler() -> BackgroundScheduler:
         misfire_grace_time=3600,
         coalesce=True,
     )
-    logger.info(f"Scheduled: weekly_analytics — Monday 06:00 {timezone}")
 
     # Monday 09:00 — comment mining (11.v2.C)
-    _scheduler.add_job(
+    _schedule(
+        global_config,
         func=run_comment_mining,
         trigger=CronTrigger(day_of_week='mon', hour=9, minute=0, timezone=timezone),
         id='weekly_comment_mining',
@@ -700,10 +733,10 @@ def start_scheduler() -> BackgroundScheduler:
         misfire_grace_time=3600,
         coalesce=True,
     )
-    logger.info(f"Scheduled: weekly_comment_mining — Monday 09:00 {timezone}")
 
     # Sunday 09:00 — auto-fill weekly calendar (11.v2.D)
-    _scheduler.add_job(
+    _schedule(
+        global_config,
         func=run_auto_fill_calendar,
         trigger=CronTrigger(day_of_week='sun', hour=9, minute=0, timezone=timezone),
         id='weekly_calendar_fill',
@@ -712,11 +745,11 @@ def start_scheduler() -> BackgroundScheduler:
         misfire_grace_time=3600,
         coalesce=True,
     )
-    logger.info(f"Scheduled: weekly_calendar_fill — Sunday 09:00 {timezone}")
 
     # Every 15 minutes — scheduled uploads (Reddit story teasers)
     from apscheduler.triggers.interval import IntervalTrigger
-    _scheduler.add_job(
+    _schedule(
+        global_config,
         func=run_scheduled_uploads,
         trigger=IntervalTrigger(minutes=15),
         id='scheduled_uploads_check',
@@ -725,10 +758,10 @@ def start_scheduler() -> BackgroundScheduler:
         misfire_grace_time=300,
         coalesce=True,
     )
-    logger.info("Scheduled: scheduled_uploads_check — every 15 minutes")
 
     # Daily 02:00 — API usage rollup (Block B) + R2 retention sweep (Block G)
-    _scheduler.add_job(
+    _schedule(
+        global_config,
         func=run_nightly_usage_rollup,
         trigger=CronTrigger(hour=2, minute=0, timezone=timezone),
         id='nightly_usage_rollup',
@@ -737,9 +770,9 @@ def start_scheduler() -> BackgroundScheduler:
         misfire_grace_time=3600,
         coalesce=True,
     )
-    logger.info(f"Scheduled: nightly_usage_rollup — daily 02:00 {timezone}")
 
-    _scheduler.add_job(
+    _schedule(
+        global_config,
         func=run_r2_retention_sweep,
         trigger=CronTrigger(hour=3, minute=0, timezone=timezone),
         id='nightly_r2_retention',
@@ -748,7 +781,6 @@ def start_scheduler() -> BackgroundScheduler:
         misfire_grace_time=3600,
         coalesce=True,
     )
-    logger.info(f"Scheduled: nightly_r2_retention — daily 03:00 {timezone}")
 
     _scheduler.start()
     logger.info("APScheduler started successfully")

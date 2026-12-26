@@ -69,12 +69,25 @@
       "13:00",
       "19:00"
     ],
-    "timezone": "Europe/Skopje",
+    "timezone": "Europe/Ljubljana",
     "youtube_post_times": [
       "08:00",
       "14:00",
       "20:00"
     ]
+  },
+  "scheduler": {
+    "_comment": "Jobs that run by themselves while the dashboard is open. Restart it after a change. A job not listed here is off. weekly_batch_* and weekly_comment_mining can call paid APIs.",
+    "jobs": {
+      "weekly_batch_engineering_brief": {"enabled": false},
+      "weekly_batch_horror": {"enabled": false},
+      "weekly_calendar_fill": {"enabled": false},
+      "weekly_comment_mining": {"enabled": false},
+      "weekly_analytics": {"enabled": false},
+      "nightly_r2_retention": {"enabled": false},
+      "nightly_usage_rollup": {"enabled": true},
+      "scheduled_uploads_check": {"enabled": true}
+    }
   },
   "research": {
     "fast_track_window_hours": 48,

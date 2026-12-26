@@ -120,7 +120,7 @@
         </div>
         <div class="divide-y" style="border-color:var(--border)">
             {{ row('posting.batch_size_per_week', po.get('batch_size_per_week',5), 'number', 'Batch size per week', 'How many videos to produce in one Sunday session.') }}
-            {{ row('posting.timezone',            po.get('timezone','Europe/Skopje'),'text','Timezone',            'Used for scheduling. IANA format e.g. Europe/Skopje.') }}
+            {{ row('posting.timezone',            po.get('timezone','Europe/Ljubljana'),'text','Timezone',            'Used for scheduling. IANA format e.g. Europe/Ljubljana.') }}
             {{ row('metadata.hashtag_count',      mt.get('hashtag_count',10),      'number', 'Hashtag count',        'Total hashtags per TikTok post (including defaults). 8–12.') }}
         </div>
     </div>

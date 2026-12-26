@@ -374,6 +374,7 @@ class RenderTests(unittest.TestCase):
                 enc = r5.pick_encoder('fast', self.config)
                 self.assertEqual((enc['name'], enc['codec'], enc['ffmpeg']), ('best', 'libx264', 'new'))
                 self.assertIn('driver too old', enc['note'])
+                self.assertEqual(enc['args'][-4:], ['-maxrate', '8M', '-bufsize', '16M'])
                 self.assertIn('Best (CPU) was used', enc['note'])
             with mock.patch.object(r5, '_encoder_problem', return_value='broken'), self.assertRaises(RuntimeError):
                 r5.pick_encoder('fast', self.config)
