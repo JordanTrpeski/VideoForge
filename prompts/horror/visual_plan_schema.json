@@ -1,8 +1,9 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["beats", "artifacts", "black_screens"],
+  "required": ["beats", "artifacts", "black_screens", "preset_suggestion"],
   "properties": {
+    "preset_suggestion": {"type": "string"},
     "beats": {
       "type": "array",
       "description": "One entry per beat, same count and order.",

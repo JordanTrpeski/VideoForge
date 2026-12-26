@@ -51,4 +51,8 @@ The video is {total_seconds} seconds long. Every beat has a fixed length. The nu
 == BLACK SCREENS ==
 0 to {black_max} moments of pure black, {black_seconds_min} to {black_seconds_max} seconds each, only at the biggest scares, starting on the sentence that lands. Never at the same time as an artifact. Use fewer rather than more.
 
+== COLOUR LOOK ==
+"preset_suggestion" is the colour look of the whole video. Choose the one that fits the setting and the era:
+{presets_text}
+
 Return all {n_beats} beats in order.

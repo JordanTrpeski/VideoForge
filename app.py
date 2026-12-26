@@ -50,6 +50,7 @@ from ideas_dashboard import ideas_bp
 from voice_dashboard import voice_bp
 from ambient_dashboard import ambient_bp
 from mix_dashboard import mix_bp
+from render_dashboard import render_bp
 from visuals_dashboard import visuals_bp
 
 app = Flask(__name__)
@@ -128,6 +129,9 @@ app.register_blueprint(mix_bp)
 
 # Horror storyboard: plan, pictures, artifacts, review (/api/visuals/*)
 app.register_blueprint(visuals_bp)
+
+# Horror stage 5: look panel and render
+app.register_blueprint(render_bp)
 
 
 # ---------------------------------------------------------------------------
@@ -599,6 +603,8 @@ def _status_color(status: str) -> str:
         'mixing': 'blue', 'mix_review': 'amber', 'mix_approved': 'green',
         # Horror stage 4 (storyboard)
         'visual_planning': 'blue', 'fetching': 'blue', 'storyboard_review': 'amber', 'visuals_approved': 'green',
+        # Horror stage 5 (render)
+        'rendering': 'blue', 'render_review': 'amber', 'render_approved': 'green',
     }
     return mapping.get(status, 'gray')
 
@@ -1211,6 +1217,9 @@ def retry_job(job_id):
     if not job:
         flash('Job not found.', 'error')
         return redirect(url_for('jobs_list'))
+    if job.get('mode') == 'horror':   # has its own stages (no captions); never goes through the Shorts pipeline
+        flash('Horror jobs are run from their job page.', 'error')
+        return redirect(url_for('job_detail', job_id=job_id))
 
     config = _load_config()
 

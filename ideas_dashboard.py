@@ -42,6 +42,7 @@ from modules import blueprint_engine, idea_engine, write_engine
 from utils.config_loader import load_channel_config
 from utils.logger import setup_logger
 from mix_dashboard import mix_context
+from render_dashboard import render_context
 from visuals_dashboard import visuals_context
 from voice_dashboard import VOICE_STAGE_STATUSES, voice_context
 
@@ -450,6 +451,7 @@ def blueprint_context(job: dict, view: Optional[str] = None) -> dict:
         'voice': voice_context(job, config),
         'mix': mix_context(job, config),
         'visuals': visuals_context(job, config),
+        'render': render_context(job, config),
     }
 
 

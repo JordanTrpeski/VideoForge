@@ -58,7 +58,7 @@ STATUS_APPROVED = 'script_approved'
 # Statuses whose script text may be edited and re-approved. Editing after voicing sends the
 # job back to script_approved; the narration then flags the beats that need re-voicing.
 EDITABLE = (STATUS_REVIEW, STATUS_APPROVED, 'voice_review', 'voice_approved', 'mix_review', 'mix_approved',
-            'storyboard_review', 'visuals_approved')
+            'storyboard_review', 'visuals_approved', 'render_review', 'render_approved')
 # Statuses a write run may start from.
 STARTABLE = (blueprint_engine.STATUS_APPROVED, STATUS_REVIEW, STATUS_APPROVED, STATUS_WRITING)
 

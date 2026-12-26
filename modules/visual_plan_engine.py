@@ -33,6 +33,7 @@ PLACEHOLDERS = (
     'title', 'setting', 'era', 'narrator_json', 'reveal_schedule_text', 'planted_details_text', 'owner_notes',
     'total_seconds', 'beats_text', 'shots_min', 'shots_max', 'target_shot_seconds', 'artifacts_min',
     'artifacts_max', 'artifact_seconds_min', 'black_max', 'black_seconds_min', 'black_seconds_max', 'n_beats',
+    'presets_text',
 )
 _PLACEHOLDER_RE = re.compile(r'\{([a-z_]+)\}')
 MOTIONS = ('zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'static')
@@ -167,6 +168,7 @@ def build_prompt(template: str, inputs: dict, beats: list[dict], config: dict, o
         'artifact_seconds_min': str(ac['min_seconds']),
         'black_max': str(bc['max_total']), 'black_seconds_min': str(bc['min_seconds']),
         'black_seconds_max': str(bc['max_seconds']), 'n_beats': str(len(beats)),
+        'presets_text': '\n'.join(f"  {name}: {p['when']}" for name, p in config['render']['presets'].items()),
     }
     used = set(_PLACEHOLDER_RE.findall(template))
     if used - set(values):
@@ -190,6 +192,7 @@ def build_schema(base_schema: dict, n_beats: int, config: dict) -> dict:
     """
     vc, schema = config['visuals'], json.loads(json.dumps(base_schema))
     ac, bc, props = vc['artifacts'], vc['black_screens'], schema['properties']
+    props['preset_suggestion']['enum'] = list(config['render']['presets'])
     props['beats'].update(minItems=n_beats, maxItems=n_beats)
     props['beats']['items']['properties']['shots'].update(minItems=vc['shots_per_beat_min'],
                                                           maxItems=vc['shots_per_beat_max'])
@@ -329,7 +332,7 @@ def normalise_plan(raw: dict, beats: list[dict], config: dict) -> dict:
         config: Merged channel config.
 
     Returns:
-        dict: {beats, shots, artifacts, black_screens, warnings}
+        dict: {beats, shots, artifacts, black_screens, preset_suggestion, warnings}
 
     Raises:
         ValueError: If a beat has no usable shots.
@@ -362,7 +365,9 @@ def normalise_plan(raw: dict, beats: list[dict], config: dict) -> dict:
     warnings += problems + more
     if len(artifacts) < vc['artifacts']['min_total']:
         warnings.append(f"Only {len(artifacts)} artifacts (wanted at least {vc['artifacts']['min_total']})")
+    preset = raw.get('preset_suggestion')
     return {'beats': beats, 'shots': shots, 'warnings': warnings,
+            'preset_suggestion': preset if preset in config['render']['presets'] else None,
             'artifacts': [{'id': f'a{n}', **a} for n, a in enumerate(artifacts, 1)],
             'black_screens': [{'id': f'k{n}', **{k: b[k] for k in ('beat_index', 'offset_s', 'duration_s', 'start', 'end')}}
                               for n, b in enumerate(blacks, 1)]}

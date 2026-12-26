@@ -22,6 +22,7 @@ For after the pipeline works end to end. Nothing here is started yet.
 - [ ] Auto-pick scores darkness/mood; add "dark/night/moody" to queries (~27% of picks needed swapping on job 001)
 - [ ] Filter brands/logos and clear faces where possible
 - [ ] Cap artifacts at max 2 per template type (job 001 had 4 paper forms)
+- [ ] Optional subtitle file upload (not burned in)
 - [ ] Local SDXL for 3–4 key moments per video (GTX 1070)
 
 ## Tech

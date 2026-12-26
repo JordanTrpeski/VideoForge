@@ -15,7 +15,13 @@
 {% endif %}
 
 {% if hb.script_stage and hb.view != 'blueprint' %}
-{% if hb.visuals %}{% include 'horror_storyboard.html' %}{% endif %}
+{% if hb.render %}{% include 'horror_render.html' %}{% endif %}
+{% if hb.render and not hb.render.editing %}
+<details class="mb-5" id="storyboard-details">
+    <summary class="text-sm font-semibold text-white cursor-pointer mb-4">Storyboard</summary>
+    {% include 'horror_storyboard.html' %}
+</details>
+{% elif hb.visuals %}{% include 'horror_storyboard.html' %}{% endif %}
 {% if hb.mix %}
 {% if hb.visuals %}
 <details class="mb-5" id="mix-details">

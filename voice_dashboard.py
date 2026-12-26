@@ -38,10 +38,11 @@ logger = setup_logger('voice_dashboard')
 
 voice_bp = Blueprint('voice', __name__)
 
-_LATER_RUNS = {'mixing': 'The mix', 'visual_planning': 'The storyboard', 'fetching': 'The storyboard'}
+_LATER_RUNS = {'mixing': 'The mix', 'visual_planning': 'The storyboard', 'fetching': 'The storyboard',
+               'rendering': 'The video'}
 VOICE_STAGE_STATUSES = (*narration_engine.STARTABLE, *_LATER_RUNS)   # script_approved onward
 _VOICE_DONE = (narration_engine.STATUS_APPROVED, 'mix_review', 'mix_approved', 'storyboard_review',
-               'visuals_approved', *_LATER_RUNS)
+               'visuals_approved', 'render_review', 'render_approved', *_LATER_RUNS)
 
 _voice_lock = threading.Lock()
 _voice_states: dict = {}   # job_id -> {status, started_at, finished_at, error, message, beat, done, total}

@@ -94,6 +94,96 @@
       "score_weights": {"rank": 0.35, "fit": 0.25, "length": 0.4}
     }
   },
+  "render": {
+    "output_dir": "output/videos",
+    "fps": 30,
+    "default_preset": "cold_night",
+    "identity": {
+      "grain": 7,
+      "vignette": 0.45,
+      "letterbox": false,
+      "transition_type": "crossfade",
+      "transition_s": 0.8,
+      "beat_transition_s": 1.2,
+      "motion_intensity": 1.0,
+      "artifact_fade_s": 0.8,
+      "artifact_push_in": 0.04,
+      "artifact_bg_dim": 0.45,
+      "outro_seconds": 15
+    },
+    "limits": {
+      "grain": [0, 20],
+      "vignette": [0, 1],
+      "transition_s": [0.1, 3],
+      "beat_transition_s": [0.1, 3],
+      "motion_intensity": [0, 2.5],
+      "artifact_fade_s": [0, 2],
+      "artifact_push_in": [0, 0.12],
+      "artifact_bg_dim": [0, 0.9],
+      "outro_seconds": [0, 30],
+      "brightness": [-50, 50],
+      "contrast": [-50, 50],
+      "saturation": [-50, 50],
+      "temperature": [-50, 50],
+      "flicker": [0, 100],
+      "speed": [0, 3]
+    },
+    "tweaks": {"brightness": 0, "contrast": 0, "saturation": 0, "temperature": 0, "flicker": 20},
+    "presets": {
+      "cold_night": {
+        "label": "Cold night",
+        "when": "night outdoors, winter, sea, hospitals, moonlight, modern screens",
+        "exposure": 0.92, "contrast": 1.1, "saturation": 0.68, "temperature": 8600,
+        "balance": {"rs": -0.04, "bs": 0.07, "rm": -0.03, "bm": 0.04},
+        "curves": {"master": "0/0 0.25/0.2 0.7/0.7 1/0.94"}
+      },
+      "sodium": {
+        "label": "Sodium",
+        "when": "street lamps, highways, gas stations, laundromats, warehouses, old bulbs",
+        "exposure": 0.9, "contrast": 1.12, "saturation": 0.8, "temperature": 3700,
+        "balance": {"rs": 0.02, "bs": -0.03, "rm": 0.08, "gm": 0.01, "bm": -0.1},
+        "curves": {"master": "0/0 0.25/0.19 0.7/0.7 1/0.93", "blue": "0/0.02 0.5/0.44 1/0.84"}
+      },
+      "bleached": {
+        "label": "Bleached",
+        "when": "daylight, deserts, snow, clinics, archives, dry official records",
+        "exposure": 1.0, "contrast": 1.28, "saturation": 0.32, "temperature": 7000,
+        "balance": {"gs": 0.01, "bs": 0.02},
+        "curves": {"master": "0/0 0.3/0.25 0.7/0.76 1/0.98"}
+      },
+      "vhs": {
+        "label": "VHS",
+        "when": "the 1980s to early 2000s, home video, surveillance tapes, recordings",
+        "exposure": 0.95, "contrast": 0.95, "saturation": 1.1, "temperature": 6000,
+        "balance": {"rs": 0.03, "bs": 0.05, "gm": 0.02},
+        "curves": {"master": "0/0.05 0.25/0.24 0.75/0.74 1/0.9"},
+        "effects": {"soften": 1.3, "scanlines": 0.16, "colour_bleed": 5}
+      }
+    },
+    "auto_brightness_match": true,
+    "target_luma": 72,
+    "match_strength": 0.75,
+    "match_gain": [0.4, 1.6],
+    "photo_upscale": 1.25,
+    "motion": {"zoom_per_10s": 0.055, "pan_per_10s": 0.06, "max_travel": 0.2},
+    "black_snap_s": 1.5,
+    "letterbox_ratio": 2.39,
+    "outro": {"brightness": 0.35, "blur_px": 10},
+    "max_drift_s": 0.1,
+    "audio_bitrate": "256k",
+    "parallel_segments": 3,
+    "preview": {"encoder": "fast", "height": 540, "clip_seconds": 30, "stills": 6},
+    "encoders": {
+      "fast": {
+        "label": "Fast (GPU)", "codec": "h264_nvenc", "fallback": "best",
+        "args": ["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "24", "-b:v", "0", "-maxrate", "20M", "-bufsize", "40M", "-spatial-aq", "1"]
+      },
+      "best": {
+        "label": "Best (CPU)", "codec": "libx264",
+        "args": ["-preset", "slow", "-crf", "20", "-maxrate", "20M", "-bufsize", "40M"]
+      }
+    }
+  },
   "voice": {
     "provider": "kokoro",
     "target_wpm": 150,

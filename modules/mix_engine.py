@@ -56,7 +56,8 @@ STATUS_APPROVED = 'mix_approved'
 # Statuses a mix may start from (mixing = an interrupted run).
 STARTABLE = (narration_engine.STATUS_APPROVED, STATUS_MIXING, STATUS_REVIEW, STATUS_APPROVED)
 # Later statuses from which the mix may be opened again. The storyboard then has to be fitted to the new mix.
-REOPENABLE = (STATUS_REVIEW, STATUS_APPROVED, 'storyboard_review', 'visuals_approved')
+REOPENABLE = (STATUS_REVIEW, STATUS_APPROVED, 'storyboard_review', 'visuals_approved',
+              'render_review', 'render_approved')
 
 SETTING_KEYS = ('ambient_volume_db', 'duck_db', 'fade_in_s', 'fade_out_s', 'lead_in_s', 'tail_s')
 

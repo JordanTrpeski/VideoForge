@@ -39,9 +39,10 @@ logger = setup_logger('mix_dashboard')
 
 mix_bp = Blueprint('mix', __name__)
 
-_VISUALS_RUNNING = ('visual_planning', 'fetching')
+_VISUALS_RUNNING = ('visual_planning', 'fetching', 'rendering')
 MIX_STAGE_STATUSES = tuple(dict.fromkeys((*mix_engine.STARTABLE, *mix_engine.REOPENABLE, *_VISUALS_RUNNING)))
-_MIX_DONE = (mix_engine.STATUS_APPROVED, *_VISUALS_RUNNING, 'storyboard_review', 'visuals_approved')
+_MIX_DONE = (mix_engine.STATUS_APPROVED, *_VISUALS_RUNNING, 'storyboard_review', 'visuals_approved', 'render_review',
+             'render_approved')
 
 _mix_lock = threading.Lock()
 _mix_states: dict = {}   # job_id -> {status, started_at, finished_at, error, message}
@@ -156,7 +157,7 @@ def _check_job(job_id: str) -> Optional[tuple]:
     if not job:
         return jsonify({'success': False, 'error': f'Job {job_id} is not a horror job'}), 404
     if job['status'] in _VISUALS_RUNNING:
-        return jsonify({'success': False, 'error': 'The storyboard is being built — wait until it is done'}), 409
+        return jsonify({'success': False, 'error': 'The storyboard or the video is being built — wait until it is done'}), 409
     if job['status'] not in MIX_STAGE_STATUSES:
         return jsonify({'success': False, 'error': 'Approve the narration first'}), 400
     if get_mix_state(job_id)['status'] == 'running':

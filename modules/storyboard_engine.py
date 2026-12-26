@@ -60,6 +60,9 @@ STATUS_FETCHING = 'fetching'
 STATUS_REVIEW = 'storyboard_review'
 STATUS_APPROVED = 'visuals_approved'
 RUNNING = (STATUS_PLANNING, STATUS_FETCHING)
+# Statuses of stage 5 (render_engine). The storyboard stays approved in them and can be opened again.
+RENDERING = 'rendering'
+LATER = ('render_review', 'render_approved')
 # Statuses a run may start from (planning/fetching = an interrupted run).
 STARTABLE = (mix_engine.STATUS_APPROVED, *RUNNING, STATUS_REVIEW, STATUS_APPROVED)
 
@@ -297,7 +300,7 @@ def run_storyboard(job_id: str, owner_notes: str = '', reuse_plan: bool = False,
             board = {
                 'job_id': job_id, 'version': version, 'created_at': datetime.now().isoformat(timespec='seconds'),
                 **{k: plan.get(k) for k in ('model', 'effort', 'total_cost_usd', 'session_id', 'owner_notes',
-                                            'mix_created_at', 'total_duration_seconds')},
+                                            'mix_created_at', 'total_duration_seconds', 'preset_suggestion')},
                 'width': config['visuals']['width'], 'height': config['visuals']['height'],
                 'beats': plan['beats'], 'shots': shots, 'artifacts': artifacts, 'black_screens': plan['black_screens'],
                 'warnings': warnings, 'approved': None,
@@ -541,14 +544,14 @@ def reopen_storyboard(job_id: str, config: Optional[dict] = None) -> dict:
     In the second case its times are fitted to the new mix; pictures and artifacts are kept.
 
     Args:
-        job_id: Job id in visuals_approved or mix_approved.
+        job_id: Job id in visuals_approved (or later) or mix_approved.
         config: Optional merged channel config.
 
     Returns:
         dict: {"success": True, "warnings"} or {"success": False, "error"}
     """
     job = get_job(job_id)
-    if not job or job['status'] not in (STATUS_APPROVED, mix_engine.STATUS_APPROVED):
+    if not job or job['status'] not in (STATUS_APPROVED, mix_engine.STATUS_APPROVED, *LATER):
         return {'success': False, 'error': f'Job {job_id} has no storyboard to open'}
     config = config or load_channel_config(job.get('channel_id') or 'horror')
     warnings: list[str] = []

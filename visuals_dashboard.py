@@ -132,17 +132,18 @@ def visuals_context(job: dict, config: dict) -> Optional[dict]:
     Returns:
         dict | None: Context, or None before the mix is approved.
     """
-    if job.get('status') not in se.STARTABLE:
+    later = (se.RENDERING, *se.LATER)
+    if job.get('status') not in (*se.STARTABLE, *later):
         return None
     vc, board = config['visuals'], se.load_storyboard(job['id'], config)
     fits = se.fits_mix(board, job['id'], config)
     plan = se._load_json(se.job_dir(job['id'], config) / 'plan.json')
-    review = job['status'] in (se.STATUS_REVIEW, se.STATUS_APPROVED)
+    review = job['status'] in (se.STATUS_REVIEW, se.STATUS_APPROVED, *later)
     return {
         'state': get_visuals_state(job['id']),
         'review': review and fits,
         'outdated': review and not fits,
-        'approved': job['status'] == se.STATUS_APPROVED,
+        'approved': job['status'] in (se.STATUS_APPROVED, *later),
         'data': _payload(board, config) if review and fits else None,
         'saved_version': board['version'] if board and not review and se.can_refit(board, job['id'], config) else None,
         'plan_ready': se.fits_mix(plan, job['id'], config),
@@ -161,13 +162,16 @@ def _load(job_id: str) -> tuple[Optional[dict], Optional[dict]]:
     return job, load_channel_config(job.get('channel_id') or 'horror')
 
 
-def _check_job(job_id: str) -> Optional[tuple]:
+def _check_job(job_id: str, allowed: tuple = se.STARTABLE) -> Optional[tuple]:
     """Return an error response if the visuals of the job cannot be changed now, else None."""
     job, _ = _load(job_id)
     if not job:
         return jsonify({'success': False, 'error': f'Job {job_id} is not a horror job'}), 404
-    if job['status'] not in se.STARTABLE:
-        return jsonify({'success': False, 'error': 'Approve the mix first'}), 400
+    if job['status'] == se.RENDERING:
+        return jsonify({'success': False, 'error': 'The video is being rendered — wait until it is done'}), 409
+    if job['status'] not in allowed:
+        return jsonify({'success': False, 'error': 'Open the storyboard for editing first' if job['status'] in se.LATER
+                        else 'Approve the mix first'}), 400
     if get_visuals_state(job_id)['status'] == 'running':
         return jsonify({'success': False, 'error': 'A storyboard run is already in progress'}), 409
     return None
@@ -194,7 +198,7 @@ def api_visuals_start(job_id: str):
 @visuals_bp.route('/api/visuals/<job_id>/<any(open, approve):what>', methods=['POST'])
 def api_visuals_open_approve(job_id: str, what: str):
     """Open the storyboard for editing, or approve it."""
-    bad = _check_job(job_id)
+    bad = _check_job(job_id, (*se.STARTABLE, *se.LATER))
     if bad:
         return bad
     res = se.reopen_storyboard(job_id) if what == 'open' else se.approve_storyboard(job_id)

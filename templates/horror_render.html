@@ -1,0 +1,348 @@
+{# Horror job — stage 5: look panel, previews, final render and review. Included by
+   horror_blueprint.html from visuals_approved onward, above the storyboard. #}
+{% set rd = hb.render %}
+{% set rst = rd.state %}
+{% macro lock() -%}<svg class="w-3 h-3 inline-block flex-shrink-0" style="color:#94a3b8" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-label="Locked for the channel" role="img"><title>Locked for the channel</title><path stroke-linecap="round" stroke-linejoin="round" d="M7 11V7a5 5 0 0110 0v4M5 11h14v10H5z"/></svg>{%- endmacro %}
+
+<!-- Run status -->
+<div id="rd-running" class="card rounded-lg p-4 mb-5 {% if rst.status != 'running' %}hidden{% endif %}" style="border-left:3px solid #3b82f6">
+    <div class="flex items-center gap-2 text-sm text-blue-300">
+        <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity=".25"/><path d="M22 12a10 10 0 00-10-10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+        <span><span id="rd-stage">{{ rst.stage or 'Starting' }}</span>… <span id="rd-elapsed" class="font-mono">{{ rst.elapsed|int }}s</span></span>
+        <span id="rd-eta" class="ml-auto text-xs font-mono"></span>
+    </div>
+    <div class="rounded mt-3 overflow-hidden" style="height:6px;background:var(--surface)" role="progressbar" aria-label="Render progress" id="rd-bar-box" aria-valuemin="0" aria-valuemax="100">
+        <div id="rd-bar" style="height:100%;width:0;background:#3b82f6;transition:width .5s"></div>
+    </div>
+</div>
+<div id="rd-error" role="alert" class="mb-5 px-4 py-3 rounded-lg text-sm bg-red-950 text-red-300 border border-red-800
+     {% if rst.status not in ('failed', 'interrupted') %}hidden{% endif %}">
+    {% if rst.status in ('failed', 'interrupted') %}
+    <div class="font-medium">{{ rst.message }}</div>
+    {% if rst.error %}<div class="text-xs mt-1 opacity-75 font-mono" style="overflow-wrap:anywhere">{{ rst.error }}</div>{% endif %}
+    {% endif %}
+</div>
+
+{% if rd.review %}
+<!-- Render review -->
+<div class="card rounded-lg p-5 mb-5" id="rd-review" style="{% if rd.approved %}border-left:3px solid #22c55e{% endif %}">
+    {% set r = rd.render %}
+    <div class="flex items-center justify-between mb-3">
+        <h2 class="font-semibold text-white text-sm">Final video {% if rd.approved %}<span class="badge badge-green ml-1">approved</span>{% endif %}</h2>
+        {% if r %}<span class="text-xs font-mono" style="color:#94a3b8">{{ r.created_at[:16]|replace('T', ' ') }}</span>{% endif %}
+    </div>
+    {% if r %}
+    <video src="/api/render/{{ job.id }}/video.mp4?v={{ r.created_at }}" controls preload="metadata" class="w-full rounded mb-4" style="aspect-ratio:16/9;background:#000"></video>
+    <dl class="grid grid-cols-2 md:grid-cols-5 gap-4 text-xs mb-4">
+        {% for name, value in [
+            ('Duration', mmss(r.duration.file_s) ~ ' (' ~ r.duration.file_s ~ 's, ' ~ r.duration.drift_s ~ 's off)'),
+            ('File size', '%.0f MB'|format(r.size_bytes / 1048576)),
+            ('Encoder', r.encoder.label),
+            ('Render time', mmss(r.render_seconds)),
+            ('Look', r.preset.label)] %}
+        <div><dt style="color:#94a3b8">{{ name }}</dt><dd class="text-slate-200 mt-0.5">{{ value }}</dd></div>
+        {% endfor %}
+    </dl>
+    {% if r.encoder.note %}<p class="text-xs text-amber-300 mb-3">{{ r.encoder.note }}</p>{% endif %}
+    <p class="text-xs font-mono mb-4" style="color:#94a3b8">{{ r.file }}</p>
+    {% else %}
+    <p class="text-sm text-amber-300 mb-4">The video file is missing or older than the storyboard. Go back to the look panel and render it again.</p>
+    {% endif %}
+    <div class="flex items-center gap-3">
+        {% if r and not rd.approved %}<button type="button" class="btn btn-success rd-busy" onclick="rdPost('approve')">Approve video</button>{% endif %}
+        <button type="button" class="btn btn-ghost rd-busy" onclick="rdPost('back')">Back to look panel</button>
+    </div>
+</div>
+
+{% elif not rd.editing %}
+{% if rst.status == 'interrupted' %}
+<div class="flex items-center gap-3 mb-5">
+    <button type="button" class="btn btn-primary rd-busy" onclick="rdStart('start', {encoder: 'fast'})">Render again</button>
+    <button type="button" class="btn btn-ghost rd-busy" onclick="rdPost('back')">Back to look panel</button>
+</div>
+{% endif %}
+
+{% else %}
+<!-- Look panel -->
+<div class="card rounded-lg p-5 mb-5" id="rd-look">
+    <div class="flex items-center justify-between mb-4">
+        <h2 class="font-semibold text-white text-sm">Look</h2>
+        <span id="rd-saved" role="status" class="text-xs text-blue-300"></span>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div>
+            <h3 class="text-xs font-semibold text-slate-300 mb-3">This video</h3>
+            <label for="rd-preset" class="block text-xs text-slate-400 mb-1">Preset</label>
+            <select id="rd-preset" class="inp mb-1 rd-busy">
+                {% for key, p in rd.config.presets.items() %}<option value="{{ key }}">{{ p.label }}{% if key == rd.suggested %} (suggested by the visual plan){% endif %}</option>{% endfor %}
+            </select>
+            <p id="rd-preset-when" class="text-xs mb-4" style="color:#94a3b8"></p>
+            <div id="rd-tweaks" class="space-y-3"></div>
+            <button type="button" class="text-xs text-blue-400 hover:underline mt-3 rd-busy" onclick="rdResetTweaks()">Reset sliders</button>
+        </div>
+        <div>
+            <h3 class="text-xs font-semibold text-slate-300 mb-1">{{ lock() }} Channel look</h3>
+            <p class="text-xs mb-3" style="color:#94a3b8">Locked so that all videos of the channel look alike. Changing one asks whether you mean this video or the channel.</p>
+            <div id="rd-identity" class="space-y-3"></div>
+        </div>
+    </div>
+    <p class="text-xs mt-5" style="color:#94a3b8">To change a single shot, click it in the storyboard below.</p>
+</div>
+
+<div class="card rounded-lg p-5 mb-5">
+    <div class="flex items-center justify-between mb-3">
+        <h2 class="font-semibold text-white text-sm">Preview stills <span id="rd-stills-old" class="badge badge-amber ml-1 hidden">older settings</span></h2>
+        <button type="button" class="btn btn-ghost rd-busy" onclick="rdStart('stills')">Render {{ rd.config.preview.stills }} stills</button>
+    </div>
+    <div id="rd-stills" class="grid grid-cols-2 lg:grid-cols-3 gap-3"></div>
+</div>
+
+<div class="card rounded-lg p-5 mb-5">
+    <h2 class="font-semibold text-white text-sm mb-3">Preview clip <span id="rd-clip-old" class="badge badge-amber ml-1 hidden">older settings</span></h2>
+    <div class="flex flex-wrap items-end gap-3 mb-4">
+        <div style="min-width:240px">
+            <label for="rd-clip-beat" class="block text-xs text-slate-400 mb-1">Beat</label>
+            <select id="rd-clip-beat" class="inp rd-busy">
+                {% for b in rd.beats %}<option value="{{ b.start }}">{{ mmss(b.start) }} · {{ b.index }}. {{ b.label }}</option>{% endfor %}
+                <option value="{{ [rd.total_seconds - 15, 0]|max }}">{{ mmss([rd.total_seconds - 15, 0]|max) }} · Ending and outro</option>
+            </select>
+        </div>
+        <div style="width:110px">
+            <label for="rd-clip-start" class="block text-xs text-slate-400 mb-1">Starts at (m:ss)</label>
+            <input id="rd-clip-start" type="text" class="inp rd-busy" value="0:00" inputmode="numeric">
+        </div>
+        <button type="button" class="btn btn-ghost rd-busy" onclick="rdClip()">Render {{ rd.config.preview.clip_seconds }}s clip</button>
+    </div>
+    <div id="rd-clip"></div>
+</div>
+
+<div class="card rounded-lg p-5 mb-5">
+    <h2 class="font-semibold text-white text-sm mb-3">Render final</h2>
+    <div class="flex flex-wrap items-end gap-3">
+        <div style="width:200px">
+            <label for="rd-encoder" class="block text-xs text-slate-400 mb-1">Encoder</label>
+            <select id="rd-encoder" class="inp rd-busy">{% for key, e in rd.config.encoders.items() %}<option value="{{ key }}">{{ e.label }}</option>{% endfor %}</select>
+        </div>
+        <button type="button" class="btn btn-primary rd-busy" onclick="rdStart('start', {encoder: document.getElementById('rd-encoder').value})">Render final</button>
+        <span class="text-xs pb-2" style="color:#94a3b8">1920×1080, {{ mmss(rd.total_seconds) }} plus the outro.</span>
+    </div>
+    {% if rd.last_render %}<p class="text-xs mt-3" style="color:#94a3b8">The last render ({{ rd.last_render.created_at[:16]|replace('T', ' ') }}, {{ rd.last_render.encoder.label }}, {{ rd.last_render.preset.label }}) stays at <span class="font-mono">{{ rd.last_render.file }}</span> until a new one is finished.</p>{% endif %}
+</div>
+{% endif %}
+
+<script>
+(function () {
+    const JOB = {{ job.id|tojson }};
+    const el = id => document.getElementById(id);
+
+    async function post(path, body) {
+        try {
+            const res = await fetch(`/api/render/${JOB}/${path}`, {method: 'POST',
+                headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+            return {ok: res.ok, status: res.status, data: await res.json()};
+        } catch (e) {
+            return {ok: false, data: {error: 'The dashboard did not answer'}};
+        }
+    }
+    function setBusy(busy) {
+        document.querySelectorAll('.rd-busy').forEach(b => { b.disabled = busy; b.style.opacity = busy ? '.5' : ''; });
+    }
+    function showError(msg) {
+        el('rd-error').textContent = msg;
+        el('rd-error').classList.toggle('hidden', !msg);
+        if (msg) el('rd-error').scrollIntoView({block: 'center'});
+    }
+    const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    function showState(st) {
+        const pct = st.total ? st.done / st.total * 100 : 0;
+        el('rd-stage').textContent = st.stage || 'Working';
+        el('rd-elapsed').textContent = st.elapsed < 90 ? Math.round(st.elapsed) + 's' : mmss(st.elapsed);
+        el('rd-bar').style.width = pct + '%';
+        el('rd-bar-box').setAttribute('aria-valuenow', Math.round(pct));
+        el('rd-eta').textContent = st.total ? `${Math.floor(pct)}%` + (st.eta !== null && pct > 2 ? ` · about ${mmss(st.eta)} left` : '') : '';
+    }
+    async function poll() {
+        let st;
+        try { st = await (await fetch(`/api/render/${JOB}/status`)).json(); }
+        catch (e) { setTimeout(poll, 4000); return; }
+        if (st.status !== 'running') { location.reload(); return; }
+        showState(st);
+        setTimeout(poll, st.kind === 'final' ? 2000 : 700);
+    }
+    window.rdPost = async function (path) {
+        setBusy(true);
+        const r = await post(path);
+        if (r.ok) { location.reload(); return; }
+        setBusy(false);
+        showError(r.data.error || 'That did not work');
+    };
+    window.rdStart = async function (what, body) {
+        await saving;            // a slider that was just moved is saved first
+        setBusy(true);
+        const r = await post(what, body);
+        if (!r.ok) { setBusy(false); showError(r.data.error || 'Could not start'); return; }
+        showError('');
+        el('rd-running').classList.remove('hidden');
+        if (what === 'start') el('rd-running').scrollIntoView({block: 'center'});
+        setTimeout(poll, 500);
+    };
+    let saving = Promise.resolve();
+    {% if rst.status == 'running' %}setBusy(true); showState({{ rst|tojson }}); setTimeout(poll, 700);{% endif %}
+
+    {% if rd.editing %}
+    let data = {{ rd.data|tojson }}, channel = {{ rd.config.identity|tojson }};
+    const LIMITS = {{ rd.config.limits|tojson }}, PRESETS = {{ rd.config.presets|tojson }}, CHOICES = {{ rd.choices|tojson }};
+    const TWEAKS = [['brightness', 'Brightness'], ['contrast', 'Contrast'], ['saturation', 'Saturation'],
+        ['temperature', 'Temperature (left is colder)'], ['flicker', 'Flicker']];
+    const IDENTITY = [['grain', 'Grain', 1], ['vignette', 'Vignette', .05], ['letterbox', 'Letterbox bars'], ['transition_type', 'Transition'],
+        ['transition_s', 'Transition length (s)', .1], ['beat_transition_s', 'Transition between beats (s)', .1],
+        ['motion_intensity', 'Motion intensity', .1], ['artifact_fade_s', 'Artifact fade (s)', .1], ['artifact_push_in', 'Artifact push-in', .01],
+        ['artifact_bg_dim', 'Dimming behind artifacts', .05], ['outro_seconds', 'Outro (s)', 1]];
+
+    function h(tag, props, ...children) {
+        const node = document.createElement(tag);
+        for (const [k, v] of Object.entries(props || {})) {
+            if (k === 'style') node.style.cssText = v;
+            else if (k === 'class') node.className = v;
+            else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+            else if (v !== null && v !== undefined && v !== false) node.setAttribute(k, v === true ? '' : v);
+        }
+        node.append(...children.flat().filter(c => c !== null && c !== undefined && c !== false));
+        return node;
+    }
+    const words = s => s.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+    const saved = (text, bad) => { el('rd-saved').textContent = text; el('rd-saved').style.color = bad ? '#fca5a5' : ''; };
+
+    // Changes are sent one after another, so a quick second change never overtakes the first.
+    function change(path, body) {
+        const job = saving.then(async () => {
+            const r = await post(path, body);
+            if (r.ok) { data = r.data; channel = r.data.identity; saved('Saved'); }
+            else if (r.status !== 423) saved(r.data.error || 'Not saved', true);
+            return r;
+        });
+        saving = job.catch(() => {});
+        return job;
+    }
+    function slider(id, label, value, limits, step, onchange, extra) {
+        const out = h('output', {for: id, class: 'font-mono text-xs text-slate-300'}, String(value));
+        const input = h('input', {type: 'range', id, min: limits[0], max: limits[1], step: step || 1, value, class: 'w-full rd-busy', style: 'accent-color:#3b82f6',
+            oninput: e => { out.textContent = e.target.value; }, onchange: e => onchange(Number(e.target.value))});
+        return h('div', {}, h('div', {class: 'flex items-center gap-1.5 mb-1'}, h('label', {for: id, class: 'text-xs text-slate-400'}, label), extra || null,
+            h('span', {class: 'ml-auto'}, out)), input);
+    }
+
+    // ── This video ──
+    function drawVideo() {
+        el('rd-preset').value = data.look.preset;
+        el('rd-preset-when').textContent = 'For ' + PRESETS[data.look.preset].when + '.';
+        el('rd-tweaks').replaceChildren(...TWEAKS.map(([key, label]) => slider('rd-t-' + key, label, data.look.tweaks[key], LIMITS[key], 1,
+            async v => { await change('look', {tweaks: {[key]: v}}); drawVideo(); drawPreviews(); })));
+    }
+    el('rd-preset').addEventListener('change', async e => { await change('look', {preset: e.target.value}); drawVideo(); drawPreviews(); });
+    window.rdResetTweaks = async function () {
+        await change('look', {tweaks: {{ rd.config.tweaks|tojson }}});
+        drawVideo(); drawPreviews();
+    };
+
+    // ── Channel look ──
+    let asking = null;     // {key, value} waiting for "this video" or "channel"
+    function drawIdentity() {
+        el('rd-identity').replaceChildren(...IDENTITY.map(([key, label, step]) => {
+            const own = key in data.look.overrides, id = 'rd-i-' + key;
+            const value = asking && asking.key === key ? asking.value : data.look.identity[key];
+            const set = async v => {
+                const r = await change('identity', {key, value: v});
+                asking = r.status === 423 ? {key, value: v} : null;
+                drawIdentity(); drawPreviews();
+                if (asking) el('rd-ask').querySelector('button').focus();
+            };
+            const mark = own ? h('span', {class: 'badge badge-amber'}, 'this video only')
+                : h('span', {title: 'Locked for the channel', 'aria-label': 'Locked for the channel', role: 'img', class: 'inline-flex'}, lockIcon());
+            let control;
+            if (key === 'letterbox') control = h('div', {class: 'flex items-center gap-2'},
+                h('input', {type: 'checkbox', id, checked: value, class: 'rd-busy', style: 'accent-color:#3b82f6', onchange: e => set(e.target.checked)}),
+                h('label', {for: id, class: 'text-xs text-slate-400'}, label), mark);
+            else if (key === 'transition_type') control = h('div', {}, h('div', {class: 'flex items-center gap-1.5 mb-1'},
+                h('label', {for: id, class: 'text-xs text-slate-400'}, label), mark),
+                h('select', {id, class: 'inp rd-busy', onchange: e => set(e.target.value)}, CHOICES.transitions.map(t => h('option', {value: t, selected: t === value}, words(t)))));
+            else control = slider(id, label, value, LIMITS[key], step, set, mark);
+            return h('div', {}, control,
+                own ? h('button', {type: 'button', class: 'text-xs text-blue-400 hover:underline rd-busy',
+                    onclick: async () => { await change('identity', {key, scope: 'reset'}); asking = null; drawIdentity(); drawPreviews(); }},
+                    `Back to the channel default (${typeof channel[key] === 'boolean' ? (channel[key] ? 'on' : 'off') : words(String(channel[key]))})`) : null,
+                asking && asking.key === key ? askBox() : null);
+        }));
+    }
+    function lockIcon() { return document.querySelector('#rd-look svg').cloneNode(true); }
+    function askBox() {
+        const answer = scope => async () => {
+            const {key, value} = asking;
+            await change('identity', {key, value, scope});
+            asking = null; drawIdentity(); drawPreviews();
+        };
+        return h('div', {id: 'rd-ask', role: 'alertdialog', 'aria-label': 'Locked setting', class: 'mt-2 px-3 py-3 rounded-lg text-xs bg-amber-950 text-amber-300 border border-amber-800'},
+            h('p', {class: 'mb-2'}, 'This setting is locked for the whole channel. A channel change applies to every video rendered from now on.'),
+            h('div', {class: 'flex flex-wrap gap-2'},
+                h('button', {type: 'button', class: 'btn btn-primary', onclick: answer('video')}, 'This video only'),
+                h('button', {type: 'button', class: 'btn btn-warning', onclick: answer('channel')}, 'Update channel default'),
+                h('button', {type: 'button', class: 'btn btn-ghost', onclick: () => { asking = null; drawIdentity(); }}, 'Cancel')));
+    }
+
+    // ── Previews ──
+    function drawPreviews() {
+        const s = data.stills, c = data.clip;
+        el('rd-stills-old').classList.toggle('hidden', !(s && s.old));
+        el('rd-clip-old').classList.toggle('hidden', !(c && c.old));
+        el('rd-stills').replaceChildren(...(s ? s.items.map(i => h('a', {href: i.url, target: '_blank', rel: 'noopener', title: 'Open at full size', class: 'block'},
+            h('img', {src: i.url, alt: `Still at ${mmss(i.time_s)}`, class: 'rounded w-full', style: 'aspect-ratio:16/9;background:#000'}),
+            h('span', {class: 'text-xs font-mono', style: 'color:#94a3b8'}, mmss(i.time_s))))
+            : [h('p', {class: 'text-xs', style: 'color:#94a3b8'}, 'Single frames from the whole video, exactly as they will be rendered. Takes a few seconds.')]));
+        const box = el('rd-clip');
+        if (!c) box.replaceChildren(h('p', {class: 'text-xs', style: 'color:#94a3b8'}, 'A part of the video with sound, in low resolution.'));
+        else if (box.dataset.url !== c.url) {      // a playing clip is left alone
+            box.dataset.url = c.url;
+            box.replaceChildren(h('video', {src: c.url, controls: true, preload: 'metadata', class: 'rounded w-full', style: 'max-width:820px;aspect-ratio:16/9;background:#000'}),
+                h('p', {class: 'text-xs mt-1', style: 'color:#94a3b8'}, `${mmss(c.start_s)}–${mmss(c.start_s + c.seconds)} · ${c.encoder}` + (c.note ? ` · ${c.note}` : '')));
+        }
+    }
+    el('rd-clip-beat').addEventListener('change', e => { el('rd-clip-start').value = mmss(Number(e.target.value)); });
+    window.rdClip = function () {
+        const m = el('rd-clip-start').value.trim().match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+        if (!m) { showError('Type the start as minutes:seconds, such as 4:29'); return; }
+        rdStart('clip', {start_s: Number(m[1] || 0) * 60 + Number(m[2])});
+    };
+
+    // ── One shot: shown by the storyboard's side panel ──
+    window.rdOwn = id => id in data.look.shots;
+    window.rdShot = function (shot, redraw) {
+        const own = data.look.shots[shot.id] || {}, look = data.look.identity;
+        const pick = (key, label, options, base) => h('div', {class: 'mb-3'}, h('label', {for: 'rd-s-' + key, class: 'block text-xs text-slate-400 mb-1'}, label),
+            h('select', {id: 'rd-s-' + key, class: 'inp', onchange: e => send({[key]: e.target.value})},
+                h('option', {value: ''}, base), options.map(o => h('option', {value: o, selected: o === own[key]}, words(o)))));
+        const send = async body => {
+            const r = await change('shot/' + shot.id, {...own, ...body});
+            drawPreviews();
+            redraw();
+            if (!r.ok) document.getElementById('rd-shot-msg').textContent = r.data.error || 'Not saved';
+        };
+        const first = shot.beat_index === 1 && shot.shot_index === 1;
+        const box = h('div', {class: 'rounded-lg p-3 mb-4', style: 'background:var(--card);border:1px solid var(--border)'},
+            h('div', {class: 'flex items-center justify-between mb-3'}, h('h4', {class: 'text-xs font-semibold text-slate-300'}, 'Look of this shot'),
+                rdOwn(shot.id) ? h('button', {type: 'button', class: 'text-xs text-blue-400 hover:underline', onclick: () => send(Object.fromEntries(Object.keys(own).map(k => [k, null])))}, 'Reset') : null),
+            shot.status === 'ok' ? [
+                h('div', {class: 'mb-3'}, slider('rd-s-brightness', 'Brightness', own.brightness || 0, LIMITS.brightness, 1, v => send({brightness: v}))),
+                pick('motion', 'Motion', CHOICES.motions, `As in the storyboard (${words(shot.motion).toLowerCase()})`),
+                h('div', {class: 'mb-3'}, slider('rd-s-speed', 'Motion speed', own.speed === undefined ? 1 : own.speed, LIMITS.speed, .1, v => send({speed: v})))] : null,
+            first ? null : [pick('transition', 'Transition into this shot', CHOICES.transitions, `As in the video (${words(look.transition_type).toLowerCase()})`),
+                h('label', {for: 'rd-s-transition_s', class: 'block text-xs text-slate-400 mb-1'}, 'Transition length (s)'),
+                h('input', {type: 'number', id: 'rd-s-transition_s', class: 'inp', step: .1, min: LIMITS.transition_s[0], max: LIMITS.transition_s[1],
+                    value: own.transition_s, placeholder: 'as in the video', onchange: e => send({transition_s: e.target.value})})],
+            h('div', {id: 'rd-shot-msg', role: 'alert', class: 'text-xs mt-2 text-red-300'}));
+        return box;
+    };
+    drawVideo(); drawIdentity(); drawPreviews();
+    {% if rst.status == 'running' %}setBusy(true);{% endif %}
+    {% endif %}
+})();
+</script>

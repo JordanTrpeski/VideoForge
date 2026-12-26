@@ -29,7 +29,7 @@
         <span class="text-xs font-mono" style="color:var(--muted)">{{ vd.model }}/{{ vd.effort }} · {{ vd.source.requests_used }} {{ vd.source.provider|capitalize }} searches · {{ vd.created_at[:16]|replace('T', ' ') }}</span>
     </div>
     <p id="sb-summary" class="text-xs text-slate-300 mb-1"></p>
-    <p class="text-xs mb-4" style="color:var(--muted)">Click a shot, an artifact or a black screen to {% if vs.approved %}look at it{% else %}change it{% endif %}.</p>
+    <p class="text-xs mb-4" style="color:var(--muted)">{% if hb.render and hb.render.editing %}Click a shot to change its brightness, motion or transition{% else %}Click a shot, an artifact or a black screen to {% if vs.approved %}look at it{% else %}change it{% endif %}{% endif %}.</p>
     {% if vd.warnings %}
     <div class="px-4 py-3 rounded-lg text-xs mb-4 bg-amber-950 text-amber-300 border border-amber-800">
         <ul class="list-disc list-inside space-y-0.5">{% for w in vd.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
@@ -199,6 +199,7 @@
         return h('button', {type: 'button', title: label, 'aria-label': label, class: 'relative rounded overflow-hidden',
                 style: `flex:${s.duration_s} 1 0;min-width:0;height:96px;${picture}${ring(isOpen('shot', s.id))}`, onclick: () => show('shot', s.id)},
             s.status !== 'ok' ? h('span', {class: 'text-xs ' + (s.status === 'black' ? 'text-slate-300' : 'text-red-300')}, s.status === 'black' ? 'Black' : 'Missing') : null,
+            window.rdOwn && rdOwn(s.id) ? h('span', {class: 'badge badge-amber absolute', style: 'top:4px;left:4px'}, 'adjusted') : null,
             h('span', {class: 'absolute left-0 bottom-0 right-0 flex justify-between font-mono text-slate-100',
                        style: 'font-size:11px;padding:2px 5px;background:rgba(0,0,0,.6)'},
                 h('span', {}, s.duration_s.toFixed(1) + 's'), h('span', {}, s.media ? s.media.media : '')));
@@ -216,7 +217,7 @@
         const build = {shot: shotPanel, artifact: artifactPanel, black: blackPanel, 'new-black': blackPanel}[open.type];
         box.replaceChildren(
             h('div', {class: 'flex justify-end'}, h('button', {type: 'button', class: 'text-xs text-slate-400 hover:text-white', onclick: close}, 'Close')),
-            ...build(open.id),
+            ...build(open.id).filter(Boolean),
             h('div', {id: 'sb-panel-msg', role: 'alert', class: 'text-xs mt-3 text-red-300'}));
         box.classList.remove('hidden');
         makeRoom(true);
@@ -260,8 +261,8 @@
                     page ? [' · ', h('a', {href: page, target: '_blank', rel: 'noopener', class: 'text-blue-400 hover:underline'}, 'Source page')] : null)
               : h('p', {class: 'text-xs mb-3 ' + (s.status === 'black' ? 'text-slate-300' : 'text-red-300')},
                     s.status === 'black' ? 'Marked as black. Choose a picture to undo it.' : 'Nothing was found. Search with your own phrase, or it stays black.'),
-            h('label', {for: 'sb-motion', class: 'block text-xs text-slate-400 mb-1'}, 'Motion'),
-            h('div', {class: 'flex gap-2 mb-4'},
+            window.rdShot ? rdShot(s, () => { draw(); panel(); }) : h('label', {for: 'sb-motion', class: 'block text-xs text-slate-400 mb-1'}, 'Motion'),
+            window.rdShot ? null : h('div', {class: 'flex gap-2 mb-4'},
                 h('select', {class: 'inp', id: 'sb-motion', disabled: !EDIT, onchange: e => act({action: 'motion', motion: e.target.value})},
                     MOTIONS.map(x => h('option', {value: x, selected: x === s.motion}, words(x)))),
                 EDIT && s.status !== 'black' ? h('button', {type: 'button', class: 'btn btn-ghost flex-shrink-0', onclick: () => act({action: 'black'})}, 'Mark as black') : null),
