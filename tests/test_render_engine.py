@@ -340,7 +340,7 @@ class RenderTests(unittest.TestCase):
         """Preset, sliders and shot settings are saved, checked and used."""
         self.assertEqual(self._look()['preset'], 'vhs', 'suggested by the visual plan')
         self.board['preset_suggestion'] = None
-        self.assertEqual(self._look()['preset'], 'cold_night', 'default')
+        self.assertEqual(self._look()['preset'], self.config['render']['default_preset'], 'default')
         self.assertEqual(self._post('look', {'preset': 'sodium', 'tweaks': {'contrast': 10}})[0], 200)
         self.assertEqual((self._look()['preset'], self._look()['tweaks']['contrast']), ('sodium', 10))
         for bad in ({'preset': 'x'}, {'tweaks': {'contrast': 99}}, {'tweaks': {'nope': 1}}, {'tweaks': {'contrast': float('nan')}}):

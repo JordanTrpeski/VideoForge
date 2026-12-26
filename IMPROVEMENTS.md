@@ -17,7 +17,7 @@ For after the pipeline works end to end. Nothing here is started yet.
 ## Audio mix
 
 - [ ] Ambient library: source as a dropdown + optional source URL field
-- [ ] Better default ambient volume (-24 dB is nearly inaudible)
+- [x] Better default ambient volume (-24 dB is nearly inaudible) — now -11 dB, from job 001
 - [ ] Longer ambient tracks or blending two tracks (a 1:30 track loops 7× in a 9-min video)
 
 ## Visuals
